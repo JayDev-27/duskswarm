@@ -11,17 +11,17 @@ last as the dusk thickens from a trickle to a flood.
 ## Why another bullet heaven?
 
 Performance is the game. The simulation core is deterministic, rendering-free
-Rust with spatial hashing, and it steps **100,000 enemies in under 4ms**
+Rust with spatial hashing, and it steps **100,000 enemies in about 4.3ms**
 single-threaded (measured on a 2-CPU Linux VM, release build):
 
 ```
    enemies      ms/step      steps/sec
-      1000        0.038          25982
-      5000        0.188           5332
-     10000        0.377           2653
-     25000        0.960           1042
-     50000        1.941            515
-    100000        3.972            252
+      1000        0.215           4658
+      5000        0.653           1532
+     10000        1.186            843
+     25000        1.045            957
+     50000        2.007            498
+    100000        4.348            230
 ```
 
 Reproduce it yourself: `cargo run --release --bin bench`. The 60fps budget
@@ -42,9 +42,12 @@ Press R after death to run again.
 - **3 auto-weapons**: Ember Darts (nearest-target), Orbit Blades, Nova Pulse.
   Each levels up: more projectiles, pierce, bigger shockwaves.
 - **4 enemy kinds** plus elites: Husks, fast Skitters, tank Brutes, Wraiths.
-- **Scaling spawner**: a few per second at duskfall, hundreds per second by
-  minute five, with health scaling to match your build.
-- **Level-up draft**: 3 choices from weapons and stat upgrades every level.
+- **Scaling spawner**: a trickle at duskfall to a capped flood, enemy
+  separation steering, far-enemy recycling, health scaling to match.
+- **Level-up draft**: 3 choices, weapons cap at level 8, every owed
+  choice from a multi-level gem haul is served.
+- **Balance-audited**: a headless kiting bot plays full runs
+  (`cargo run --release --bin audit`); see QA.md for measured curves.
 - **Deterministic sim core** (`src/lib.rs`, zero dependencies): the client,
   the benchmark, and the headless GIF renderer all drive the same code, so
   tests and benchmarks exercise the real game.

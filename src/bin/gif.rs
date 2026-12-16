@@ -32,6 +32,30 @@ impl Canvas {
             }
         }
     }
+    fn rect(&mut self, cx: f32, cy: f32, half: f32, color: [u8; 3]) {
+        let x0 = (cx - half).max(0.0) as usize;
+        let x1 = ((cx + half) as usize).min(W - 1);
+        let y0 = (cy - half).max(0.0) as usize;
+        let y1 = ((cy + half) as usize).min(H - 1);
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                self.px[y * W + x] = color;
+            }
+        }
+    }
+    fn diamond(&mut self, cx: f32, cy: f32, r: f32, color: [u8; 3]) {
+        let x0 = (cx - r).max(0.0) as usize;
+        let x1 = ((cx + r) as usize).min(W - 1);
+        let y0 = (cy - r).max(0.0) as usize;
+        let y1 = ((cy + r) as usize).min(H - 1);
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                if (x as f32 - cx).abs() + (y as f32 - cy).abs() <= r {
+                    self.px[y * W + x] = color;
+                }
+            }
+        }
+    }
     fn ring(&mut self, cx: f32, cy: f32, r: f32, color: [u8; 3]) {
         for i in 0..180 {
             let a = i as f32 / 180.0 * std::f32::consts::TAU;
@@ -60,8 +84,8 @@ fn main() {
         let a = i as f32 * 2.39996;
         let r = 160.0 + (i % 700) as f32 * 0.85;
         let kind = match i % 10 {
-            0..=1 => EnemyKind::Brute,
-            2..=4 => EnemyKind::Skitter,
+            0 => EnemyKind::Brute,
+            1..=4 => EnemyKind::Skitter,
             5 => EnemyKind::Wraith,
             _ => EnemyKind::Husk,
         };
@@ -108,18 +132,36 @@ fn main() {
                 (p.y - cam.y) * 0.62 + H as f32 / 2.0,
             )
         };
-        let gx = (cam.x / 90.0).floor() as i32;
-        let gy = (cam.y / 90.0).floor() as i32;
-        for i in -8..8 {
-            for j in -6..6 {
-                let p = Vec2::new((gx + i) as f32 * 90.0, (gy + j) as f32 * 90.0);
-                let (sx, sy) = to_screen(p);
-                canvas.circle(sx, sy, 2.0, [34, 30, 54]);
+        let tile = 120.0f32;
+        let gx = (cam.x / tile).floor() as i32;
+        let gy = (cam.y / tile).floor() as i32;
+        for i in -7..7 {
+            for j in -5..5 {
+                if (gx + i + gy + j) % 2 == 0 {
+                    let p = Vec2::new((gx + i) as f32 * tile, (gy + j) as f32 * tile);
+                    let (sx, sy) = to_screen(p);
+                    canvas.rect(
+                        sx + tile * 0.31,
+                        sy + tile * 0.31,
+                        tile * 0.31,
+                        [19, 16, 34],
+                    );
+                }
+                let h = ((gx + i) * 73856093) ^ ((gy + j) * 19349663);
+                for k in 0..4 {
+                    let p = Vec2::new(
+                        (gx + i) as f32 * tile + ((h >> (k * 5)) & 31) as f32 * 3.6,
+                        (gy + j) as f32 * tile + ((h >> (k * 5 + 2)) & 31) as f32 * 3.6,
+                    );
+                    let (sx, sy) = to_screen(p);
+                    canvas.circle(sx, sy, 1.6, [40, 34, 66]);
+                }
             }
         }
         for g in &sim.gems {
             let (sx, sy) = to_screen(g.pos);
-            canvas.circle(sx, sy, 3.0, [94, 234, 212]);
+            canvas.diamond(sx, sy, 4.5, [13, 60, 54]);
+            canvas.diamond(sx, sy, 3.2, [94, 234, 212]);
         }
         if sim.nova_flash > 0.0 {
             let (sx, sy) = to_screen(sim.player);
@@ -136,7 +178,7 @@ fn main() {
                 continue;
             }
             let color = if e.flash > 0.4 {
-                [255, 255, 255]
+                [255, 214, 214]
             } else {
                 match e.kind {
                     EnemyKind::Husk => [167, 139, 250],
@@ -145,7 +187,33 @@ fn main() {
                     EnemyKind::Wraith => [96, 165, 250],
                 }
             };
-            canvas.circle(sx, sy, (e.radius * 0.62).max(3.0), color);
+            let r = (e.radius * 0.62).max(3.0);
+            let dark = [10, 8, 20];
+            match e.kind {
+                EnemyKind::Husk => {
+                    canvas.circle(sx, sy, r + 1.5, dark);
+                    canvas.circle(sx, sy, r, color);
+                }
+                EnemyKind::Skitter => {
+                    canvas.diamond(sx, sy, r + 2.5, dark);
+                    canvas.diamond(sx, sy, r + 1.0, color);
+                }
+                EnemyKind::Brute => {
+                    canvas.rect(sx, sy, r + 1.5, dark);
+                    canvas.rect(sx, sy, r, color);
+                }
+                EnemyKind::Wraith => {
+                    canvas.diamond(sx, sy, r + 3.0, dark);
+                    canvas.diamond(sx, sy, r + 1.5, color);
+                }
+            }
+            if e.flash <= 0.4 && r > 5.0 {
+                canvas.circle(sx - 3.0, sy - 2.0, 1.6, [255, 214, 214]);
+                canvas.circle(sx + 3.0, sy - 2.0, 1.6, [255, 214, 214]);
+            }
+            if e.elite {
+                canvas.ring(sx, sy, r + 5.0, [255, 215, 0]);
+            }
         }
         for p in &sim.projectiles {
             let (sx, sy) = to_screen(p.pos);
@@ -160,8 +228,11 @@ fn main() {
             canvas.circle(sx, sy, 7.0, [226, 232, 240]);
         }
         let (sx, sy) = to_screen(sim.player);
-        canvas.circle(sx, sy, 11.0, [251, 146, 60]);
-        canvas.circle(sx, sy, 6.0, [255, 237, 213]);
+        canvas.diamond(sx, sy + 5.0, 13.0, [154, 52, 18]);
+        canvas.diamond(sx, sy + 5.0, 11.0, [234, 88, 12]);
+        canvas.circle(sx, sy - 6.0, 7.5, [194, 65, 12]);
+        canvas.circle(sx + sim.facing * 1.5, sy - 5.0, 5.0, [255, 237, 213]);
+        canvas.circle(sx, sy + 4.0, 2.8, [253, 224, 71]);
 
         canvas.write_ppm(&format!("{out}/frame_{frame:03}.ppm"));
     }

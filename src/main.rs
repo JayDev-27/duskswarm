@@ -1,4 +1,4 @@
-use duskswarm::{EnemyKind, Input, Sim, Vec2};
+use duskswarm::{EnemyKind, Event, Input, Sim, Vec2};
 use macroquad::prelude::*;
 
 fn window_conf() -> Conf {
@@ -13,6 +13,10 @@ fn window_conf() -> Conf {
 #[macroquad::main(window_conf)]
 async fn main() {
     let mut sim = Sim::new(20261216);
+    let mut particles: Vec<(Vec2, Vec2, f32, Color)> = Vec::new();
+    let mut dmg_numbers: Vec<(Vec2, f32, f32, bool)> = Vec::new();
+    let mut shake = 0.0f32;
+    let mut hurt_flash = 0.0f32;
     loop {
         let dt = get_frame_time().min(1.0 / 30.0);
         let mut dir = Vec2::ZERO;
@@ -57,27 +61,124 @@ async fn main() {
         }
 
         sim.step(Input { dir }, dt);
+        for ev in sim.events.clone() {
+            match ev {
+                Event::Damage { pos, amount, crit } => {
+                    if dmg_numbers.len() < 90 {
+                        dmg_numbers.push((pos, amount, 0.7, crit));
+                    }
+                }
+                Event::Death { pos, kind, elite } => {
+                    let color = match kind {
+                        EnemyKind::Husk => Color::from_rgba(167, 139, 250, 255),
+                        EnemyKind::Skitter => Color::from_rgba(244, 114, 182, 255),
+                        EnemyKind::Brute => Color::from_rgba(220, 38, 38, 255),
+                        EnemyKind::Wraith => Color::from_rgba(96, 165, 250, 255),
+                    };
+                    let n = if elite { 26 } else { 7 };
+                    for i in 0..n {
+                        let a = i as f32 * 2.39996 + pos.x * 0.01;
+                        let sp = 60.0 + (i % 5) as f32 * 34.0;
+                        particles.push((
+                            pos,
+                            Vec2::new(a.cos() * sp, a.sin() * sp - 40.0),
+                            0.45,
+                            color,
+                        ));
+                    }
+                }
+                Event::PlayerHurt { dps } => {
+                    shake = (shake + dps * dt * 0.22).min(7.0);
+                    hurt_flash = 0.35;
+                }
+                Event::LevelUp => {
+                    for i in 0..30 {
+                        let a = i as f32 * 2.39996;
+                        particles.push((
+                            sim.player,
+                            Vec2::new(a.cos() * 130.0, a.sin() * 130.0 - 90.0),
+                            0.7,
+                            GOLD,
+                        ));
+                    }
+                }
+            }
+        }
+        shake = (shake - dt * 26.0).max(0.0);
+        hurt_flash = (hurt_flash - dt).max(0.0);
+        for p in particles.iter_mut() {
+            p.0 = p.0 + p.1 * dt;
+            p.1.y += 260.0 * dt;
+            p.2 -= dt;
+        }
+        particles.retain(|p| p.2 > 0.0);
+        for d in dmg_numbers.iter_mut() {
+            d.0.y -= 46.0 * dt;
+            d.2 -= dt;
+        }
+        dmg_numbers.retain(|d| d.2 > 0.0);
 
         // ---- render ----
         clear_background(Color::from_rgba(16, 14, 28, 255));
-        let cam = sim.player;
+        let cam = sim.player
+            + Vec2::new(
+                (get_time() * 61.0).sin() as f32 * shake,
+                (get_time() * 53.0).cos() as f32 * shake,
+            );
         let to_screen = |p: Vec2| -> (f32, f32) {
             (
                 p.x - cam.x + screen_width() / 2.0,
                 p.y - cam.y + screen_height() / 2.0,
             )
         };
-        let gx = (cam.x / 90.0).floor() as i32;
-        let gy = (cam.y / 90.0).floor() as i32;
-        for i in -9..9 {
-            for j in -6..6 {
-                let (sx, sy) = to_screen(Vec2::new((gx + i) as f32 * 90.0, (gy + j) as f32 * 90.0));
-                draw_circle(sx, sy, 2.0, Color::from_rgba(34, 30, 54, 255));
+        let tile = 120.0f32;
+        let gx = (cam.x / tile).floor() as i32;
+        let gy = (cam.y / tile).floor() as i32;
+        for i in -7..7 {
+            for j in -5..5 {
+                let (sx, sy) = to_screen(Vec2::new((gx + i) as f32 * tile, (gy + j) as f32 * tile));
+                if (gx + i + gy + j) % 2 == 0 {
+                    draw_rectangle(sx, sy, tile, tile, Color::from_rgba(19, 16, 34, 255));
+                }
+                // Deterministic ground speckle per tile.
+                let h = ((gx + i) * 73856093) ^ ((gy + j) * 19349663);
+                for k in 0..4 {
+                    let ox = ((h >> (k * 5)) & 31) as f32 * 3.6;
+                    let oy = ((h >> (k * 5 + 2)) & 31) as f32 * 3.6;
+                    draw_circle(sx + ox, sy + oy, 2.2, Color::from_rgba(40, 34, 66, 255));
+                }
             }
         }
         for g in &sim.gems {
             let (sx, sy) = to_screen(g.pos);
-            draw_circle(sx, sy, 4.0, Color::from_rgba(94, 234, 212, 255));
+            if sx < -20.0 || sx > screen_width() + 20.0 || sy < -20.0 || sy > screen_height() + 20.0
+            {
+                continue;
+            }
+            let r = if g.value >= 25 {
+                9.0
+            } else if g.value >= 5 {
+                6.5
+            } else {
+                4.5
+            };
+            let bob = (get_time() * 4.0 + g.pos.x as f64 * 0.05).sin() as f32 * 1.6;
+            draw_poly(
+                sx,
+                sy + bob,
+                4,
+                r + 2.5,
+                45.0,
+                Color::from_rgba(13, 60, 54, 255),
+            );
+            draw_poly(
+                sx,
+                sy + bob,
+                4,
+                r,
+                45.0,
+                Color::from_rgba(94, 234, 212, 255),
+            );
         }
         if sim.nova_flash > 0.0 {
             let (sx, sy) = to_screen(sim.player);
@@ -105,14 +206,67 @@ async fn main() {
                     EnemyKind::Wraith => Color::from_rgba(96, 165, 250, 255),
                 }
             };
-            draw_circle(sx, sy, e.radius, color);
+            let dark = Color::from_rgba(10, 8, 20, 255);
+            let wob = (get_time() * 6.0 + e.id as f64 * 0.7).sin() as f32;
+            match e.kind {
+                EnemyKind::Husk => {
+                    draw_circle(sx, sy + wob * 1.5, e.radius + 2.0, dark);
+                    draw_circle(sx, sy + wob * 1.5, e.radius, color);
+                }
+                EnemyKind::Skitter => {
+                    draw_poly(sx, sy, 4, e.radius + 3.0, 45.0 + wob * 8.0, dark);
+                    draw_poly(sx, sy, 4, e.radius + 1.0, 45.0 + wob * 8.0, color);
+                }
+                EnemyKind::Brute => {
+                    draw_rectangle(
+                        sx - e.radius - 2.0,
+                        sy - e.radius - 2.0,
+                        (e.radius + 2.0) * 2.0,
+                        (e.radius + 2.0) * 2.0,
+                        dark,
+                    );
+                    draw_rectangle(
+                        sx - e.radius,
+                        sy - e.radius,
+                        e.radius * 2.0,
+                        e.radius * 2.0,
+                        color,
+                    );
+                    draw_poly(sx - e.radius * 0.7, sy - e.radius - 6.0, 3, 8.0, 0.0, color);
+                    draw_poly(sx + e.radius * 0.7, sy - e.radius - 6.0, 3, 8.0, 0.0, color);
+                }
+                EnemyKind::Wraith => {
+                    draw_poly(sx, sy + wob * 2.5, 3, e.radius + 4.0, 90.0, dark);
+                    draw_poly(sx, sy + wob * 2.5, 3, e.radius + 2.0, 90.0, color);
+                }
+            }
+            if e.flash <= 0.4 {
+                let look = (sim.player - e.pos).norm();
+                draw_circle(sx + look.x * 4.0 - 4.0, sy + look.y * 3.0 - 2.0, 2.4, WHITE);
+                draw_circle(sx + look.x * 4.0 + 4.0, sy + look.y * 3.0 - 2.0, 2.4, WHITE);
+                draw_circle(sx + look.x * 5.0 - 4.0, sy + look.y * 3.0 - 2.0, 1.2, dark);
+                draw_circle(sx + look.x * 5.0 + 4.0, sy + look.y * 3.0 - 2.0, 1.2, dark);
+            }
+            if e.elite || e.kind == EnemyKind::Brute {
+                let w = e.radius * 2.0;
+                draw_rectangle(sx - e.radius, sy - e.radius - 12.0, w, 4.0, dark);
+                draw_rectangle(
+                    sx - e.radius,
+                    sy - e.radius - 12.0,
+                    w * (e.hp / e.max_hp).clamp(0.0, 1.0),
+                    4.0,
+                    Color::from_rgba(244, 63, 94, 255),
+                );
+            }
             if e.elite {
-                draw_circle_lines(sx, sy, e.radius + 4.0, 2.0, GOLD);
+                draw_circle_lines(sx, sy, e.radius + 6.0, 2.0, GOLD);
             }
         }
         for p in &sim.projectiles {
             let (sx, sy) = to_screen(p.pos);
-            draw_circle(sx, sy, 5.0, Color::from_rgba(253, 224, 71, 255));
+            draw_circle(sx, sy, 8.0, Color::from_rgba(251, 146, 60, 90));
+            draw_circle(sx, sy, 4.5, Color::from_rgba(253, 224, 71, 255));
+            draw_circle(sx, sy, 2.0, WHITE);
         }
         // Orbit blades
         if sim
@@ -134,8 +288,83 @@ async fn main() {
             }
         }
         let (sx, sy) = to_screen(sim.player);
-        draw_circle(sx, sy, 16.0, Color::from_rgba(251, 146, 60, 255));
-        draw_circle(sx, sy, 9.0, Color::from_rgba(255, 237, 213, 255));
+        draw_ellipse(
+            sx,
+            sy + 17.0,
+            15.0,
+            5.0,
+            0.0,
+            Color::from_rgba(0, 0, 0, 110),
+        );
+        let bob = if dir.len() > 0.01 {
+            (get_time() * 11.0).sin() as f32 * 2.0
+        } else {
+            0.0
+        };
+        // Cloak
+        draw_poly(
+            sx,
+            sy + 4.0 + bob,
+            3,
+            21.0,
+            90.0,
+            Color::from_rgba(154, 52, 18, 255),
+        );
+        draw_poly(
+            sx,
+            sy + 4.0 + bob,
+            3,
+            18.0,
+            90.0,
+            Color::from_rgba(234, 88, 12, 255),
+        );
+        // Hood + face
+        draw_circle(sx, sy - 9.0 + bob, 11.0, Color::from_rgba(194, 65, 12, 255));
+        draw_circle(
+            sx + sim.facing * 2.0,
+            sy - 8.0 + bob,
+            7.5,
+            Color::from_rgba(255, 237, 213, 255),
+        );
+        draw_circle(
+            sx + sim.facing * 5.0 - 3.0,
+            sy - 9.0 + bob,
+            1.6,
+            Color::from_rgba(20, 12, 8, 255),
+        );
+        draw_circle(
+            sx + sim.facing * 5.0 + 3.0,
+            sy - 9.0 + bob,
+            1.6,
+            Color::from_rgba(20, 12, 8, 255),
+        );
+        // Ember core
+        draw_circle(sx, sy + 6.0 + bob, 4.0, Color::from_rgba(253, 224, 71, 255));
+        // Particles + damage numbers above world
+        for (pos, _, life, color) in &particles {
+            let (px, py) = to_screen(*pos);
+            let mut c = *color;
+            c.a = (life / 0.45).clamp(0.0, 1.0);
+            draw_circle(px, py, 3.2, c);
+        }
+        for (pos, amount, life, crit) in &dmg_numbers {
+            let (px, py) = to_screen(*pos);
+            let size = if *crit { 26.0 } else { 19.0 };
+            let col = if *crit { GOLD } else { WHITE };
+            let mut c = col;
+            c.a = (life / 0.7).clamp(0.0, 1.0);
+            draw_text(format!("{amount:.0}"), px - 8.0, py - 16.0, size, c);
+        }
+        if hurt_flash > 0.0 {
+            draw_rectangle_lines(
+                0.0,
+                0.0,
+                screen_width(),
+                screen_height(),
+                26.0,
+                Color::from_rgba(220, 38, 38, (hurt_flash * 160.0) as u8),
+            );
+        }
 
         // ---- HUD ----
         let mins = (sim.time / 60.0) as u32;

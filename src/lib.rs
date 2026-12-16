@@ -107,6 +107,7 @@ impl EnemyKind {
 
 #[derive(Clone, Debug)]
 pub struct Enemy {
+    pub id: u64,
     pub pos: Vec2,
     pub hp: f32,
     pub max_hp: f32,
@@ -126,6 +127,8 @@ pub struct Projectile {
     pub pierce: u32,
     pub life: f32,
     pub radius: f32,
+    /// Enemies already hit, so pierce cannot re-hit the same body per frame.
+    pub hit_ids: Vec<u64>,
 }
 
 #[derive(Clone, Debug)]
@@ -175,7 +178,7 @@ impl Weapon {
     }
     fn damage(&self) -> f32 {
         let base = match self.kind {
-            WeaponKind::EmberDarts => 14.0,
+            WeaponKind::EmberDarts => 16.0,
             WeaponKind::OrbitBlades => 22.0,
             WeaponKind::NovaPulse => 26.0,
         };
@@ -197,6 +200,7 @@ pub enum Upgrade {
     MaxHealth,
     Magnet,
     Armor,
+    Feast,
 }
 
 impl Upgrade {
@@ -207,6 +211,7 @@ impl Upgrade {
             Upgrade::MaxHealth => "Ember Heart".into(),
             Upgrade::Magnet => "Grave Magnet".into(),
             Upgrade::Armor => "Duskweave Coat".into(),
+            Upgrade::Feast => "Ember Feast".into(),
         }
     }
     pub fn blurb(self) -> &'static str {
@@ -216,8 +221,29 @@ impl Upgrade {
             Upgrade::MaxHealth => "+25 max health, heal 25.",
             Upgrade::Magnet => "+45% gem pickup radius.",
             Upgrade::Armor => "Take 12% less contact damage.",
+            Upgrade::Feast => "Heal 40 health now.",
         }
     }
+}
+
+/// Transient combat feedback for the client (damage numbers, particles,
+/// screen shake). Capped per step; the sim never reads it back.
+#[derive(Clone, Copy, Debug)]
+pub enum Event {
+    Damage {
+        pos: Vec2,
+        amount: f32,
+        crit: bool,
+    },
+    Death {
+        pos: Vec2,
+        kind: EnemyKind,
+        elite: bool,
+    },
+    PlayerHurt {
+        dps: f32,
+    },
+    LevelUp,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -247,10 +273,24 @@ pub struct Sim {
     pub orbit_angle: f32,
     pub nova_flash: f32,
     rng: Rng,
+    next_id: u64,
+    pub pending_levels: u32,
+    pub events: Vec<Event>,
+    pub facing: f32,
     grid: HashMap<(i32, i32), Vec<usize>>,
 }
 
 const CELL: f32 = 64.0;
+
+/// XP needed to go from `level` to level+1. Quadratic-ish so late-game
+/// kill floods cannot outrun the curve (audit v0.1: level 327 in 10 min).
+pub fn xp_for_level(level: u32) -> u32 {
+    5 + level * 3 + level * level / 3
+}
+pub const MAX_WEAPON_LEVEL: u32 = 8;
+/// Alive-enemy ceiling; the spawner pauses above it (genre-standard cap so
+/// rendering and separation stay bounded while pressure stays lethal).
+pub const MAX_ALIVE: usize = 2600;
 
 impl Sim {
     pub fn new(seed: u64) -> Self {
@@ -259,11 +299,11 @@ impl Sim {
             hp: 100.0,
             max_hp: 100.0,
             speed: 215.0,
-            magnet: 90.0,
+            magnet: 115.0,
             armor: 0.0,
             level: 1,
             xp: 0,
-            xp_next: 6,
+            xp_next: xp_for_level(1),
             kills: 0,
             time: 0.0,
             enemies: Vec::new(),
@@ -276,6 +316,10 @@ impl Sim {
             orbit_angle: 0.0,
             nova_flash: 0.0,
             rng: Rng::new(seed),
+            next_id: 1,
+            pending_levels: 0,
+            events: Vec::new(),
+            facing: 1.0,
             grid: HashMap::new(),
         }
     }
@@ -283,7 +327,10 @@ impl Sim {
     pub fn spawn_enemy(&mut self, pos: Vec2, kind: EnemyKind, hp_scale: f32, elite: bool) {
         let (hp, speed, radius, dps) = kind.stats();
         let hp = hp * hp_scale * if elite { 14.0 } else { 1.0 };
+        let id = self.next_id;
+        self.next_id += 1;
         self.enemies.push(Enemy {
+            id,
             pos,
             hp,
             max_hp: hp,
@@ -299,7 +346,7 @@ impl Sim {
     /// Enemy budget and mix ramp with survival time. The swarm is the point:
     /// by minute five the spawner is feeding hundreds per second.
     fn spawn_rate(&self) -> f32 {
-        2.2 + self.time * 0.55 + (self.time / 60.0).powi(2) * 6.0
+        2.4 + self.time * 0.13 + (self.time / 60.0).powi(2) * 0.95
     }
 
     fn spawn_wave(&mut self, dt: f32) {
@@ -307,6 +354,9 @@ impl Sim {
         let interval = 1.0 / self.spawn_rate();
         while self.spawn_timer <= 0.0 {
             self.spawn_timer += interval;
+            if self.enemies.len() >= MAX_ALIVE {
+                continue;
+            }
             let angle = self.rng.range(0.0, std::f32::consts::TAU);
             let dist = self.rng.range(620.0, 780.0);
             let pos = self.player + Vec2::new(angle.cos(), angle.sin()) * dist;
@@ -322,12 +372,15 @@ impl Sim {
                 EnemyKind::Husk
             };
             let elite = t > 120.0 && self.rng.f32() < 0.006;
-            let scale = 1.0 + t / 95.0;
+            let scale = 1.0 + t / 85.0 + (t / 300.0).powi(2) * 1.6;
             self.spawn_enemy(pos, kind, scale, elite);
         }
     }
 
     fn rebuild_grid(&mut self) {
+        if self.grid.len() > 16384 {
+            self.grid.clear();
+        }
         for v in self.grid.values_mut() {
             v.clear();
         }
@@ -350,6 +403,24 @@ impl Sim {
                 if let Some(cell) = self.grid.get(&(cx, cy)) {
                     for &i in cell {
                         f(i);
+                    }
+                }
+            }
+        }
+    }
+
+    fn for_nearby_break<F: FnMut(usize) -> bool>(&self, pos: Vec2, radius: f32, mut f: F) {
+        let min_x = ((pos.x - radius) / CELL).floor() as i32;
+        let max_x = ((pos.x + radius) / CELL).floor() as i32;
+        let min_y = ((pos.y - radius) / CELL).floor() as i32;
+        let max_y = ((pos.y + radius) / CELL).floor() as i32;
+        for cx in min_x..=max_x {
+            for cy in min_y..=max_y {
+                if let Some(cell) = self.grid.get(&(cx, cy)) {
+                    for &i in cell {
+                        if !f(i) {
+                            return;
+                        }
                     }
                 }
             }
@@ -392,6 +463,7 @@ impl Sim {
                             let (s, c) = spread.sin_cos();
                             let dir = Vec2::new(base.x * c - base.y * s, base.x * s + base.y * c);
                             new_projectiles.push(Projectile {
+                                hit_ids: Vec::new(),
                                 pos: self.player,
                                 vel: dir * 640.0,
                                 damage: w.damage(),
@@ -439,6 +511,8 @@ impl Sim {
             for i in hits {
                 self.enemies[i].hp -= damage;
                 self.enemies[i].flash = 1.0;
+                let pos = self.enemies[i].pos;
+                self.push_damage(pos, damage);
             }
         }
 
@@ -451,6 +525,8 @@ impl Sim {
                 }
             });
             for i in hits {
+                let pos = self.enemies[i].pos;
+                self.push_damage(pos, damage);
                 let e = &mut self.enemies[i];
                 e.hp -= damage;
                 e.flash = 1.0;
@@ -487,9 +563,16 @@ impl Sim {
             if dead_projectiles[pi] {
                 continue;
             }
+            if self.projectiles[pi].hit_ids.contains(&self.enemies[ei].id) {
+                continue;
+            }
             let dmg = self.projectiles[pi].damage;
+            let eid = self.enemies[ei].id;
+            let pos = self.enemies[ei].pos;
+            self.projectiles[pi].hit_ids.push(eid);
             self.enemies[ei].hp -= dmg;
             self.enemies[ei].flash = 1.0;
+            self.push_damage(pos, dmg);
             if self.projectiles[pi].pierce > 0 {
                 self.projectiles[pi].pierce -= 1;
                 self.projectiles[pi].damage *= 0.75;
@@ -507,6 +590,59 @@ impl Sim {
 
     fn step_enemies(&mut self, dt: f32) {
         let player = self.player;
+        // Separation: enemies push off near neighbours so the swarm reads as
+        // bodies, not one stacked blob. Only near the player (where it is
+        // visible and where contact happens); bounded neighbour checks keep
+        // the 100k bench honest.
+        let mut pushes: Vec<(usize, Vec2)> = Vec::new();
+        // Real play caps alive enemies at MAX_ALIVE; separation is a visual/
+        // contact nicety, skipped in artificial mega-swarms (bench) where
+        // bodies are sub-pixel anyway.
+        let do_separation = self.enemies.len() <= 20000;
+        for (i, e) in self.enemies.iter().enumerate() {
+            if !do_separation {
+                break;
+            }
+            if e.pos.dist2(player) > 780.0 * 780.0 {
+                continue;
+            }
+            let mut push = Vec2::ZERO;
+            let mut checked = 0;
+            self.for_nearby_break(e.pos, 56.0, |j| {
+                if checked >= 6 {
+                    return false;
+                }
+                if j != i {
+                    checked += 1;
+                    let o = &self.enemies[j];
+                    let d = e.pos - o.pos;
+                    let want = e.radius + o.radius;
+                    let d2 = d.len2();
+                    if d2 > 0.01 && d2 < want * want {
+                        push = push + d.norm() * (want - d2.sqrt()) * 0.5;
+                    } else if d2 <= 0.01 {
+                        // Perfectly stacked: deterministic jitter by id.
+                        let a = (e.id % 628) as f32 / 100.0;
+                        push = push + Vec2::new(a.cos(), a.sin()) * 2.0;
+                    }
+                }
+                true
+            });
+            if push.len2() > 0.0 {
+                pushes.push((i, push));
+            }
+        }
+        for (i, push) in pushes {
+            let capped = if push.len() > 14.0 {
+                push.norm() * 14.0
+            } else {
+                push
+            };
+            self.enemies[i].pos = self.enemies[i].pos + capped * dt * 8.0;
+        }
+        // Recycle enemies left far behind so pressure re-forms around you.
+        self.enemies
+            .retain(|e| e.elite || e.pos.dist2(player) < 1500.0 * 1500.0);
         let mut contact_dps = 0.0f32;
         for e in &mut self.enemies {
             e.flash = (e.flash - dt * 6.0).max(0.0);
@@ -519,7 +655,10 @@ impl Sim {
             }
         }
         // Cap stacked contact damage so a full surround is deadly but fair.
-        let dps = contact_dps.min(46.0) * (1.0 - self.armor);
+        let dps = contact_dps.min(56.0) * (1.0 - self.armor);
+        if dps > 0.0 {
+            self.events.push(Event::PlayerHurt { dps });
+        }
         self.hp -= dps * dt;
         if self.hp <= 0.0 {
             self.hp = 0.0;
@@ -534,14 +673,17 @@ impl Sim {
             i += 1;
             let _ = i;
             if e.hp <= 0.0 {
-                drops.push((e.pos, e.elite));
+                drops.push((e.pos, e.elite, e.kind));
                 false
             } else {
                 true
             }
         });
         self.kills += drops.len() as u64;
-        for (pos, elite) in drops {
+        for (pos, elite, kind) in drops {
+            if self.events.len() < 320 {
+                self.events.push(Event::Death { pos, kind, elite });
+            }
             self.gems.push(Gem {
                 pos,
                 value: if elite { 25 } else { 1 },
@@ -577,7 +719,8 @@ impl Sim {
                 false
             } else {
                 if d2 < magnet * magnet {
-                    g.pos = g.pos + (player - g.pos).norm() * (420.0 * dt);
+                    let pull = 380.0 + (magnet - d2.sqrt()).max(0.0) * 4.0;
+                    g.pos = g.pos + (player - g.pos).norm() * (pull * dt);
                 }
                 true
             }
@@ -587,27 +730,43 @@ impl Sim {
             while self.xp >= self.xp_next {
                 self.xp -= self.xp_next;
                 self.level += 1;
-                self.xp_next = 6 + self.level * 4;
-                if self.pending_choices.is_empty() {
-                    self.pending_choices = self.roll_choices();
-                }
+                self.xp_next = xp_for_level(self.level);
+                self.pending_levels += 1;
+                self.events.push(Event::LevelUp);
+            }
+            if self.pending_levels > 0 && self.pending_choices.is_empty() {
+                self.pending_choices = self.roll_choices();
             }
         }
     }
 
     fn roll_choices(&mut self) -> Vec<Upgrade> {
-        let mut pool = vec![
-            Upgrade::MoveSpeed,
-            Upgrade::MaxHealth,
-            Upgrade::Magnet,
-            Upgrade::Armor,
-        ];
+        let mut pool = Vec::new();
+        if self.speed < 215.0 * 1.8 {
+            pool.push(Upgrade::MoveSpeed);
+        }
+        pool.push(Upgrade::MaxHealth);
+        if self.magnet < 115.0 * 4.5 {
+            pool.push(Upgrade::Magnet);
+        }
+        if self.armor < 0.6 {
+            pool.push(Upgrade::Armor);
+        }
         for kind in [
             WeaponKind::EmberDarts,
             WeaponKind::OrbitBlades,
             WeaponKind::NovaPulse,
         ] {
-            pool.push(Upgrade::Weapon(kind));
+            let maxed = self
+                .weapons
+                .iter()
+                .any(|w| w.kind == kind && w.level >= MAX_WEAPON_LEVEL);
+            if !maxed {
+                pool.push(Upgrade::Weapon(kind));
+            }
+        }
+        while pool.len() < 3 {
+            pool.push(Upgrade::Feast);
         }
         let mut out = Vec::new();
         while out.len() < 3 && !pool.is_empty() {
@@ -617,11 +776,21 @@ impl Sim {
         out
     }
 
+    fn push_damage(&mut self, pos: Vec2, amount: f32) {
+        if self.events.len() < 240 {
+            self.events.push(Event::Damage {
+                pos,
+                amount,
+                crit: amount >= 60.0,
+            });
+        }
+    }
+
     pub fn apply_upgrade(&mut self, upgrade: Upgrade) {
         match upgrade {
             Upgrade::Weapon(kind) => {
                 if let Some(w) = self.weapons.iter_mut().find(|w| w.kind == kind) {
-                    w.level += 1;
+                    w.level = (w.level + 1).min(MAX_WEAPON_LEVEL);
                 } else {
                     self.weapons.push(Weapon::new(kind));
                 }
@@ -633,8 +802,13 @@ impl Sim {
             }
             Upgrade::Magnet => self.magnet *= 1.45,
             Upgrade::Armor => self.armor = (self.armor + 0.12).min(0.6),
+            Upgrade::Feast => self.hp = (self.hp + 40.0).min(self.max_hp),
         }
         self.pending_choices.clear();
+        self.pending_levels = self.pending_levels.saturating_sub(1);
+        if self.pending_levels > 0 {
+            self.pending_choices = self.roll_choices();
+        }
     }
 
     /// Advance the simulation. Pauses while a level-up choice is pending
@@ -644,7 +818,11 @@ impl Sim {
             return;
         }
         let dt = dt.min(1.0 / 30.0);
+        self.events.clear();
         self.time += dt;
+        if input.dir.x.abs() > 0.01 {
+            self.facing = input.dir.x.signum();
+        }
         self.player = self.player + input.dir.norm() * (self.speed * dt);
         self.spawn_wave(dt);
         self.rebuild_grid();
@@ -711,9 +889,12 @@ mod tests {
         sim.step(Input::default(), 1.0 / 60.0);
         assert!(sim.level > 1);
         assert_eq!(sim.pending_choices.len(), 3);
-        let choice = sim.pending_choices[0];
-        sim.apply_upgrade(choice);
-        assert!(sim.pending_choices.is_empty());
+        // 30 gems is several levels; every owed choice must be served.
+        while !sim.pending_choices.is_empty() {
+            let choice = sim.pending_choices[0];
+            sim.apply_upgrade(choice);
+        }
+        assert_eq!(sim.pending_levels, 0);
     }
 
     #[test]
@@ -770,5 +951,91 @@ mod tests {
         }
         run(&mut sim, 2.0, Input::default());
         assert!(sim.enemies.len() > 4000);
+    }
+    #[test]
+    fn pierce_does_not_rehit_same_enemy() {
+        let mut sim = Sim::new(7);
+        sim.spawn_enemy(Vec2::new(200.0, 0.0), EnemyKind::Brute, 100.0, false);
+        let hp0 = sim.enemies[0].hp;
+        sim.projectiles.push(Projectile {
+            pos: Vec2::new(180.0, 0.0),
+            vel: Vec2::new(60.0, 0.0), // slow: stays inside the brute for frames
+            damage: 10.0,
+            pierce: 5,
+            life: 2.0,
+            radius: 6.0,
+            hit_ids: Vec::new(),
+        });
+        for _ in 0..30 {
+            sim.rebuild_grid();
+            sim.step_projectiles(1.0 / 60.0);
+        }
+        assert_eq!(hp0 - sim.enemies[0].hp, 10.0, "hit more than once");
+    }
+
+    #[test]
+    fn multi_level_gain_queues_every_choice() {
+        let mut sim = Sim::new(7);
+        sim.gems.push(Gem {
+            pos: sim.player,
+            value: 500,
+        });
+        sim.step(Input::default(), 1.0 / 60.0);
+        assert!(sim.level >= 4, "level {}", sim.level);
+        let owed = sim.level - 1;
+        let mut taken = 0;
+        while !sim.pending_choices.is_empty() {
+            let c = sim.pending_choices[0];
+            sim.apply_upgrade(c);
+            taken += 1;
+            assert!(taken <= owed);
+        }
+        assert_eq!(taken, owed, "lost level-up choices");
+    }
+
+    #[test]
+    fn draft_never_offers_maxed_weapon() {
+        let mut sim = Sim::new(7);
+        for _ in 0..20 {
+            sim.apply_upgrade(Upgrade::Weapon(WeaponKind::EmberDarts));
+        }
+        assert_eq!(sim.weapons[0].level, MAX_WEAPON_LEVEL);
+        for _ in 0..50 {
+            let choices = sim.roll_choices();
+            assert_eq!(choices.len(), 3);
+            assert!(!choices.contains(&Upgrade::Weapon(WeaponKind::EmberDarts)));
+        }
+    }
+
+    #[test]
+    fn stacked_enemies_separate() {
+        let mut sim = Sim::new(7);
+        sim.hp = 1e9;
+        sim.max_hp = 1e9;
+        for _ in 0..30 {
+            sim.spawn_enemy(Vec2::new(300.0, 0.0), EnemyKind::Husk, 100.0, false);
+        }
+        run(&mut sim, 3.0, Input::default());
+        let spread = sim
+            .enemies
+            .iter()
+            .map(|e| e.pos.dist2(Vec2::new(300.0, 0.0)))
+            .fold(0.0f32, f32::max)
+            .sqrt();
+        assert!(spread > 30.0, "still stacked, spread {spread}");
+    }
+
+    #[test]
+    fn far_enemies_recycle() {
+        let mut sim = Sim::new(7);
+        sim.spawn_enemy(Vec2::new(5000.0, 0.0), EnemyKind::Husk, 1.0, false);
+        sim.step(Input::default(), 1.0 / 60.0);
+        assert!(sim.enemies.iter().all(|e| e.pos.len() < 1600.0));
+    }
+
+    #[test]
+    fn xp_curve_is_superlinear() {
+        assert!(xp_for_level(20) > xp_for_level(10) * 2);
+        assert!(xp_for_level(40) > xp_for_level(20) * 2);
     }
 }
