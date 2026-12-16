@@ -42,6 +42,13 @@ Press R after death to run again.
 - **3 auto-weapons**: Ember Darts (nearest-target), Orbit Blades, Nova Pulse.
   Each levels up: more projectiles, pierce, bigger shockwaves.
 - **4 enemy kinds** plus elites: Husks, fast Skitters, tank Brutes, Wraiths.
+- **Boss waves every 5 minutes**: a warning banner counts down, then the
+  Dusk Warden arrives - fast, huge, and it lunges on a locked line every
+  7 seconds so straight-line kiting is not a free win. A boss health bar
+  tracks the fight.
+- **Reward chests**: elites drop a 1-reward chest, bosses a 3-reward chest.
+  Walk over one and the rewards roll from the level-up pool and apply at
+  once.
 - **Scaling spawner**: a trickle at duskfall to a capped flood, enemy
   separation steering, far-enemy recycling, health scaling to match.
 - **Level-up draft**: 3 choices, weapons cap at level 8, every owed
@@ -62,7 +69,7 @@ cargo run --release --bin gif -- frames && python3 docs/make_gif.py frames docs/
 
 ## Roadmap
 
-- More weapons and evolutions, boss waves every 5 minutes
+- More weapons and evolutions at level 5
 - Meta-progression between runs, multiple characters
 - WASM build so it runs in the browser
 - Mod support: data-driven weapons and enemies

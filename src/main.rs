@@ -36,6 +36,41 @@ async fn main() {
         if sim.game_over && is_key_pressed(KeyCode::R) {
             sim = Sim::new(20261216 + sim.kills);
         }
+        if sim.boss_in() <= duskswarm::BOSS_WARNING_LEAD {
+            let pulse = ((get_time() * 5.0).sin() * 0.5 + 0.5) as f32;
+            draw_text(
+                format!("THE DUSK STIRS - BOSS IN {:.0}", sim.boss_in().ceil()),
+                screen_width() / 2.0 - 190.0,
+                84.0,
+                34.0,
+                Color::from_rgba(244, 63, 94, (170.0 + 85.0 * pulse) as u8),
+            );
+        }
+        if let Some(boss) = sim.enemies.iter().find(|e| e.boss) {
+            let bw = screen_width() * 0.56;
+            let bx = screen_width() / 2.0 - bw / 2.0;
+            draw_text(
+                format!("DUSK WARDEN {}", sim.boss_wave),
+                screen_width() / 2.0 - 90.0,
+                screen_height() - 42.0,
+                26.0,
+                Color::from_rgba(253, 224, 71, 255),
+            );
+            draw_rectangle(
+                bx,
+                screen_height() - 34.0,
+                bw,
+                14.0,
+                Color::from_rgba(60, 20, 30, 255),
+            );
+            draw_rectangle(
+                bx,
+                screen_height() - 34.0,
+                bw * (boss.hp / boss.max_hp).clamp(0.0, 1.0),
+                14.0,
+                Color::from_rgba(244, 63, 94, 255),
+            );
+        }
         if !sim.pending_choices.is_empty() {
             for (i, key) in [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3]
                 .iter()
@@ -90,6 +125,20 @@ async fn main() {
                 Event::PlayerHurt { dps } => {
                     shake = (shake + dps * dt * 0.22).min(7.0);
                     hurt_flash = 0.35;
+                }
+                Event::BossWarning { .. } | Event::BossSpawned { .. } => {
+                    shake = (shake + 5.0).min(7.0);
+                }
+                Event::ChestOpened { pos, rewards, .. } => {
+                    for i in 0..(18 * rewards) {
+                        let a = i as f32 * 2.39996;
+                        particles.push((
+                            pos,
+                            Vec2::new(a.cos() * 150.0, a.sin() * 150.0 - 120.0),
+                            0.7,
+                            GOLD,
+                        ));
+                    }
                 }
                 Event::LevelUp => {
                     for i in 0..30 {
@@ -190,6 +239,31 @@ async fn main() {
                 Color::from_rgba(251, 191, 36, 200),
             );
         }
+        for c in &sim.chests {
+            let (sx, sy) = to_screen(c.pos);
+            if sx < -40.0 || sx > screen_width() + 40.0 || sy < -40.0 || sy > screen_height() + 40.0
+            {
+                continue;
+            }
+            let bob = (get_time() * 3.0).sin() as f32 * 2.0;
+            let w = if c.from_boss { 34.0 } else { 24.0 };
+            draw_rectangle(
+                sx - w / 2.0,
+                sy - w / 2.0 + bob,
+                w,
+                w * 0.78,
+                Color::from_rgba(120, 72, 20, 255),
+            );
+            draw_rectangle(
+                sx - w / 2.0,
+                sy - w / 2.0 + bob,
+                w,
+                w * 0.3,
+                Color::from_rgba(180, 110, 30, 255),
+            );
+            draw_rectangle(sx - 3.0, sy - w / 2.0 + bob, 6.0, w * 0.78, GOLD);
+            draw_circle_lines(sx, sy + bob, w * 0.85, 2.0, GOLD);
+        }
         for e in &sim.enemies {
             let (sx, sy) = to_screen(e.pos);
             if sx < -40.0 || sx > screen_width() + 40.0 || sy < -40.0 || sy > screen_height() + 40.0
@@ -260,6 +334,15 @@ async fn main() {
             }
             if e.elite {
                 draw_circle_lines(sx, sy, e.radius + 6.0, 2.0, GOLD);
+            }
+            if e.boss {
+                draw_circle_lines(
+                    sx,
+                    sy,
+                    e.radius + 13.0,
+                    3.0,
+                    Color::from_rgba(244, 63, 94, 255),
+                );
             }
         }
         for p in &sim.projectiles {

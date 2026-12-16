@@ -9,7 +9,13 @@ fn bot_dir(sim: &Sim) -> Vec2 {
     for e in &sim.enemies {
         let d2 = e.pos.dist2(sim.player);
         if d2 < 340.0 * 340.0 {
-            let w = 1.0 / (d2.sqrt() + 20.0);
+            let w = (if e.boss {
+                6.0
+            } else if e.elite {
+                2.5
+            } else {
+                1.0
+            }) / (d2.sqrt() + 20.0);
             flee = flee + (sim.player - e.pos).norm() * w;
         }
     }
@@ -20,6 +26,14 @@ fn bot_dir(sim: &Sim) -> Vec2 {
         if d2 < best && d2 < 500.0 * 500.0 {
             best = d2;
             seek = (g.pos - sim.player).norm();
+        }
+    }
+    // Chests outrank gems: they are free upgrades.
+    for c in &sim.chests {
+        let d2 = c.pos.dist2(sim.player);
+        if d2 < 600.0 * 600.0 {
+            seek = (c.pos - sim.player).norm() * 1.6;
+            break;
         }
     }
     let dir = flee.norm() + seek * 0.55 + Vec2::new(-flee.norm().y, flee.norm().x) * 0.35;
@@ -98,7 +112,7 @@ fn main() {
         .map(|w| format!("{:?}L{}", w.kind, w.level))
         .collect();
     println!(
-        "END t={:.0}s game_over={} level={} kills={} hp={:.0}/{:.0} peak_enemies={} first_level_at={} weapons={:?} speed={:.0} magnet={:.0} armor={:.2}",
+        "END t={:.0}s game_over={} level={} kills={} hp={:.0}/{:.0} peak_enemies={} first_level_at={} weapons={:?} speed={:.0} magnet={:.0} armor={:.2} boss_kills={} chests_opened={}",
         sim.time,
         sim.game_over,
         sim.level,
@@ -112,7 +126,9 @@ fn main() {
         weapons,
         sim.speed,
         sim.magnet,
-        sim.armor
+        sim.armor,
+        sim.boss_kills,
+        sim.chests_opened
     );
     let _ = WeaponKind::EmberDarts;
 }

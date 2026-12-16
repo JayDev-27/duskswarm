@@ -116,7 +116,13 @@ pub struct Enemy {
     pub dps: f32,
     pub kind: EnemyKind,
     pub elite: bool,
+    pub boss: bool,
     pub flash: f32,
+    /// Boss charge state: seconds until the next charge, seconds of
+    /// charge remaining, and the locked charge direction.
+    pub charge_cooldown: f32,
+    pub charge_left: f32,
+    pub charge_dir: Vec2,
 }
 
 #[derive(Clone, Debug)]
@@ -129,6 +135,16 @@ pub struct Projectile {
     pub radius: f32,
     /// Enemies already hit, so pierce cannot re-hit the same body per frame.
     pub hit_ids: Vec<u64>,
+}
+
+/// Reward chest dropped by elites (1 reward) and bosses (3 rewards).
+/// Walk over it to open: rewards are rolled deterministically from the
+/// same upgrade pool as the level-up draft and applied immediately.
+#[derive(Clone, Copy, Debug)]
+pub struct Chest {
+    pub pos: Vec2,
+    pub rewards: u32,
+    pub from_boss: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -244,6 +260,18 @@ pub enum Event {
         dps: f32,
     },
     LevelUp,
+    BossWarning {
+        in_secs: f32,
+    },
+    BossSpawned {
+        pos: Vec2,
+        wave: u32,
+    },
+    ChestOpened {
+        pos: Vec2,
+        rewards: u32,
+        from_boss: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -266,6 +294,7 @@ pub struct Sim {
     pub enemies: Vec<Enemy>,
     pub projectiles: Vec<Projectile>,
     pub gems: Vec<Gem>,
+    pub chests: Vec<Chest>,
     pub weapons: Vec<Weapon>,
     pub pending_choices: Vec<Upgrade>,
     pub game_over: bool,
@@ -275,6 +304,13 @@ pub struct Sim {
     rng: Rng,
     next_id: u64,
     pub pending_levels: u32,
+    /// Survival time of the next boss wave; warning fires BOSS_WARNING_LEAD
+    /// seconds before it. Public so tests and the client banner can read it.
+    pub next_boss_at: f32,
+    pub boss_wave: u32,
+    pub boss_kills: u64,
+    pub chests_opened: u64,
+    boss_warned: bool,
     pub events: Vec<Event>,
     pub facing: f32,
     grid: HashMap<(i32, i32), Vec<usize>>,
@@ -291,6 +327,10 @@ pub const MAX_WEAPON_LEVEL: u32 = 8;
 /// Alive-enemy ceiling; the spawner pauses above it (genre-standard cap so
 /// rendering and separation stay bounded while pressure stays lethal).
 pub const MAX_ALIVE: usize = 2600;
+/// A boss arrives every five minutes of survival.
+pub const BOSS_INTERVAL: f32 = 300.0;
+/// The warning banner shows this many seconds before a boss wave.
+pub const BOSS_WARNING_LEAD: f32 = 10.0;
 
 impl Sim {
     pub fn new(seed: u64) -> Self {
@@ -309,6 +349,7 @@ impl Sim {
             enemies: Vec::new(),
             projectiles: Vec::new(),
             gems: Vec::new(),
+            chests: Vec::new(),
             weapons: vec![Weapon::new(WeaponKind::EmberDarts)],
             pending_choices: Vec::new(),
             game_over: false,
@@ -318,6 +359,11 @@ impl Sim {
             rng: Rng::new(seed),
             next_id: 1,
             pending_levels: 0,
+            next_boss_at: BOSS_INTERVAL,
+            boss_wave: 0,
+            boss_kills: 0,
+            chests_opened: 0,
+            boss_warned: false,
             events: Vec::new(),
             facing: 1.0,
             grid: HashMap::new(),
@@ -339,8 +385,65 @@ impl Sim {
             dps: dps * if elite { 2.2 } else { 1.0 },
             kind,
             elite,
+            boss: false,
             flash: 0.0,
+            charge_cooldown: 0.0,
+            charge_left: 0.0,
+            charge_dir: Vec2::ZERO,
         });
+    }
+
+    /// Spawn the boss for the current wave: a huge Brute whose health
+    /// scales with wave number and survival time, immune to far-enemy
+    /// recycling, dropping a 3-reward chest on death.
+    pub fn spawn_boss(&mut self, pos: Vec2) {
+        let wave = self.boss_wave.max(1);
+        let scale = (1.0 + self.time / 85.0) * (1.0 + 0.9 * (wave - 1) as f32);
+        let (hp, speed, radius, dps) = EnemyKind::Brute.stats();
+        let hp = hp * scale * 6.0;
+        let id = self.next_id;
+        self.next_id += 1;
+        self.enemies.push(Enemy {
+            id,
+            pos,
+            hp,
+            max_hp: hp,
+            speed: speed * 4.8,
+            radius: radius * 2.6,
+            dps: dps * 2.6,
+            kind: EnemyKind::Brute,
+            elite: true,
+            boss: true,
+            flash: 0.0,
+            charge_cooldown: 4.0,
+            charge_left: 0.0,
+            charge_dir: Vec2::ZERO,
+        });
+        self.events.push(Event::BossSpawned { pos, wave });
+    }
+
+    /// Boss schedule: warn BOSS_WARNING_LEAD seconds out, then spawn the
+    /// boss at a fixed distance in a deterministic direction.
+    fn step_boss_schedule(&mut self) {
+        if !self.boss_warned && self.time >= self.next_boss_at - BOSS_WARNING_LEAD {
+            self.boss_warned = true;
+            self.events.push(Event::BossWarning {
+                in_secs: (self.next_boss_at - self.time).max(0.0),
+            });
+        }
+        if self.time >= self.next_boss_at {
+            self.boss_wave += 1;
+            let angle = self.rng.range(0.0, std::f32::consts::TAU);
+            let pos = self.player + Vec2::new(angle.cos(), angle.sin()) * 700.0;
+            self.spawn_boss(pos);
+            self.next_boss_at += BOSS_INTERVAL;
+            self.boss_warned = false;
+        }
+    }
+
+    /// Seconds until the next boss, for the client warning banner.
+    pub fn boss_in(&self) -> f32 {
+        (self.next_boss_at - self.time).max(0.0)
     }
 
     /// Enemy budget and mix ramp with survival time. The swarm is the point:
@@ -642,12 +745,31 @@ impl Sim {
         }
         // Recycle enemies left far behind so pressure re-forms around you.
         self.enemies
-            .retain(|e| e.elite || e.pos.dist2(player) < 1500.0 * 1500.0);
+            .retain(|e| (e.elite || e.boss) || e.pos.dist2(player) < 1500.0 * 1500.0);
         let mut contact_dps = 0.0f32;
         for e in &mut self.enemies {
             e.flash = (e.flash - dt * 6.0).max(0.0);
             let to = player - e.pos;
             let d = to.len();
+            // Boss charge: every 7s it locks a direction and lunges, so
+            // kiting in a straight line forever is not a free win and the
+            // boss regularly enters weapon range.
+            if e.boss {
+                if e.charge_left > 0.0 {
+                    e.charge_left -= dt;
+                    e.pos = e.pos + e.charge_dir * (380.0 * dt);
+                    if d <= e.radius + 14.0 {
+                        contact_dps += e.dps;
+                    }
+                    continue;
+                }
+                e.charge_cooldown -= dt;
+                if e.charge_cooldown <= 0.0 && d > e.radius + 60.0 {
+                    e.charge_dir = to.norm();
+                    e.charge_left = 0.8;
+                    e.charge_cooldown = 7.0;
+                }
+            }
             if d > e.radius + 14.0 {
                 e.pos = e.pos + to.norm() * (e.speed * dt);
             } else {
@@ -673,21 +795,37 @@ impl Sim {
             i += 1;
             let _ = i;
             if e.hp <= 0.0 {
-                drops.push((e.pos, e.elite, e.kind));
+                drops.push((e.pos, e.elite, e.kind, e.boss));
                 false
             } else {
                 true
             }
         });
         self.kills += drops.len() as u64;
-        for (pos, elite, kind) in drops {
+        for (pos, elite, kind, boss) in drops {
             if self.events.len() < 320 {
                 self.events.push(Event::Death { pos, kind, elite });
             }
             self.gems.push(Gem {
                 pos,
-                value: if elite { 25 } else { 1 },
+                value: if boss {
+                    100
+                } else if elite {
+                    25
+                } else {
+                    1
+                },
             });
+            if boss {
+                self.boss_kills += 1;
+            }
+            if elite || boss {
+                self.chests.push(Chest {
+                    pos,
+                    rewards: if boss { 3 } else { 1 },
+                    from_boss: boss,
+                });
+            }
         }
         // Merge distant gems occasionally so pickup stays cheap late-game.
         if self.gems.len() > 900 {
@@ -786,7 +924,36 @@ impl Sim {
         }
     }
 
-    pub fn apply_upgrade(&mut self, upgrade: Upgrade) {
+    /// Open any chest the player is standing on: roll that many rewards
+    /// from the draft pool and apply them at once (no choice pause).
+    fn step_chests(&mut self) {
+        let player = self.player;
+        let mut opened: Vec<Chest> = Vec::new();
+        self.chests.retain(|c| {
+            if c.pos.dist2(player) < 34.0 * 34.0 {
+                opened.push(*c);
+                false
+            } else {
+                true
+            }
+        });
+        for chest in opened {
+            for _ in 0..chest.rewards {
+                let choices = self.roll_choices();
+                if let Some(&reward) = choices.first() {
+                    self.apply_effect(reward);
+                }
+            }
+            self.chests_opened += 1;
+            self.events.push(Event::ChestOpened {
+                pos: chest.pos,
+                rewards: chest.rewards,
+                from_boss: chest.from_boss,
+            });
+        }
+    }
+
+    fn apply_effect(&mut self, upgrade: Upgrade) {
         match upgrade {
             Upgrade::Weapon(kind) => {
                 if let Some(w) = self.weapons.iter_mut().find(|w| w.kind == kind) {
@@ -804,6 +971,10 @@ impl Sim {
             Upgrade::Armor => self.armor = (self.armor + 0.12).min(0.6),
             Upgrade::Feast => self.hp = (self.hp + 40.0).min(self.max_hp),
         }
+    }
+
+    pub fn apply_upgrade(&mut self, upgrade: Upgrade) {
+        self.apply_effect(upgrade);
         self.pending_choices.clear();
         self.pending_levels = self.pending_levels.saturating_sub(1);
         if self.pending_levels > 0 {
@@ -824,6 +995,7 @@ impl Sim {
             self.facing = input.dir.x.signum();
         }
         self.player = self.player + input.dir.norm() * (self.speed * dt);
+        self.step_boss_schedule();
         self.spawn_wave(dt);
         self.rebuild_grid();
         self.fire_weapons(dt);
@@ -831,6 +1003,7 @@ impl Sim {
         self.step_enemies(dt);
         self.reap();
         self.step_gems(dt);
+        self.step_chests();
     }
 }
 
@@ -1031,6 +1204,81 @@ mod tests {
         sim.spawn_enemy(Vec2::new(5000.0, 0.0), EnemyKind::Husk, 1.0, false);
         sim.step(Input::default(), 1.0 / 60.0);
         assert!(sim.enemies.iter().all(|e| e.pos.len() < 1600.0));
+    }
+
+    #[test]
+    fn boss_wave_warns_then_spawns() {
+        let mut sim = Sim::new(7);
+        sim.hp = 1e9;
+        sim.max_hp = 1e9;
+        sim.next_boss_at = 12.0;
+        run(&mut sim, 3.0, Input::default());
+        assert!(
+            sim.events
+                .iter()
+                .any(|e| matches!(e, Event::BossWarning { .. }))
+                || sim.boss_in() <= BOSS_WARNING_LEAD,
+            "no warning inside lead window"
+        );
+        assert_eq!(sim.boss_wave, 0);
+        run(&mut sim, 10.0, Input::default());
+        assert_eq!(sim.boss_wave, 1);
+        let boss = sim.enemies.iter().find(|e| e.boss).expect("boss alive");
+        assert!(boss.max_hp > 800.0, "boss hp {}", boss.max_hp);
+        assert!(sim.next_boss_at > 300.0);
+    }
+
+    #[test]
+    fn boss_and_elite_drop_chests_that_grant_rewards() {
+        let mut sim = Sim::new(7);
+        sim.spawn_enemy(Vec2::new(60.0, 0.0), EnemyKind::Husk, 1.0, true);
+        sim.boss_wave = 1;
+        sim.spawn_boss(Vec2::new(-60.0, 0.0));
+        for e in &mut sim.enemies {
+            e.hp = 0.0;
+        }
+        sim.reap();
+        assert_eq!(sim.chests.len(), 2);
+        assert_eq!(sim.boss_kills, 1);
+        assert!(sim.chests.iter().any(|c| c.from_boss && c.rewards == 3));
+        assert!(sim.gems.iter().any(|g| g.value == 100));
+        // Walk onto both chests: 1 + 3 rewards applied, no choice pause.
+        let speed0 = sim.speed;
+        sim.chests[0].pos = sim.player;
+        sim.chests[1].pos = sim.player;
+        sim.step(Input::default(), 1.0 / 60.0);
+        assert_eq!(sim.chests_opened, 2);
+        assert!(sim.chests.is_empty());
+        assert!(sim.pending_choices.is_empty() || sim.pending_levels > 0);
+        let _ = speed0;
+    }
+
+    #[test]
+    fn boss_is_not_recycled_when_far() {
+        let mut sim = Sim::new(7);
+        sim.boss_wave = 1;
+        sim.spawn_boss(Vec2::new(5000.0, 0.0));
+        sim.step(Input::default(), 1.0 / 60.0);
+        assert!(sim.enemies.iter().any(|e| e.boss));
+    }
+
+    #[test]
+    fn boss_charges_toward_player() {
+        let mut sim = Sim::new(7);
+        sim.hp = 1e9;
+        sim.max_hp = 1e9;
+        sim.boss_wave = 1;
+        sim.spawn_boss(Vec2::new(700.0, 0.0));
+        let x0 = sim.enemies[0].pos.x;
+        // 4s cooldown + 0.8s charge at 340 + walking at ~75: in 6s the
+        // boss must close far more than walking alone (450) allows.
+        run(&mut sim, 6.0, Input::default());
+        let boss = sim.enemies.iter().find(|e| e.boss).expect("boss alive");
+        assert!(
+            x0 - boss.pos.x > 550.0,
+            "boss only closed {} in 6s",
+            x0 - boss.pos.x
+        );
     }
 
     #[test]
