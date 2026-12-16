@@ -220,10 +220,10 @@ fn main() {
             canvas.circle(sx, sy, 3.5, [253, 224, 71]);
         }
         // Orbit blades
-        let blades = 3;
+        let (blades, ring_radius) = sim.orbit_blades();
         for b in 0..blades {
             let a = sim.orbit_angle + b as f32 * std::f32::consts::TAU / blades as f32;
-            let pos = sim.player + Vec2::new(a.cos(), a.sin()) * 92.0;
+            let pos = sim.player + Vec2::new(a.cos(), a.sin()) * ring_radius;
             let (sx, sy) = to_screen(pos);
             canvas.circle(sx, sy, 7.0, [226, 232, 240]);
         }

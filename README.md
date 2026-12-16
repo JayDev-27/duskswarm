@@ -41,6 +41,10 @@ Press R after death to run again.
 
 - **3 auto-weapons**: Ember Darts (nearest-target), Orbit Blades, Nova Pulse.
   Each levels up: more projectiles, pierce, bigger shockwaves.
+- **Weapon evolutions at level 5**: Ember Darts become Dart Storm (+2
+  homing darts), Orbit Blades become Blade Ring (+3 blades on a wider
+  ring), Nova Pulse becomes Nova Chain (a second pulse 0.45s later at
+  60% damage). The draft card and HUD show the evolved name.
 - **4 enemy kinds** plus elites: Husks, fast Skitters, tank Brutes, Wraiths.
 - **Boss waves every 5 minutes**: a warning banner counts down, then the
   Dusk Warden arrives - fast, huge, and it lunges on a locked line every
@@ -69,7 +73,7 @@ cargo run --release --bin gif -- frames && python3 docs/make_gif.py frames docs/
 
 ## Roadmap
 
-- More weapons and evolutions at level 5
+- More weapons
 - Meta-progression between runs, multiple characters
 - WASM build so it runs in the browser
 - Mod support: data-driven weapons and enemies

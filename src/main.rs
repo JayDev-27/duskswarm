@@ -17,6 +17,7 @@ async fn main() {
     let mut dmg_numbers: Vec<(Vec2, f32, f32, bool)> = Vec::new();
     let mut shake = 0.0f32;
     let mut hurt_flash = 0.0f32;
+    let mut evolved_banner: Option<(String, f32)> = None;
     loop {
         let dt = get_frame_time().min(1.0 / 30.0);
         let mut dir = Vec2::ZERO;
@@ -71,6 +72,31 @@ async fn main() {
                 Color::from_rgba(244, 63, 94, 255),
             );
         }
+        // Weapon list, evolved names included.
+        for (i, w) in sim.weapons.iter().enumerate() {
+            draw_text(
+                format!("{} Lv{}", w.display_name(), w.level),
+                16.0,
+                82.0 + i as f32 * 22.0,
+                20.0,
+                if w.evolved() {
+                    GOLD
+                } else {
+                    Color::from_rgba(203, 213, 225, 255)
+                },
+            );
+        }
+        if let Some((name, _)) = &evolved_banner {
+            let text = format!("{name}!");
+            draw_text(
+                &text,
+                screen_width() / 2.0 - text.len() as f32 * 11.0,
+                110.0,
+                44.0,
+                GOLD,
+            );
+        }
+
         if !sim.pending_choices.is_empty() {
             for (i, key) in [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3]
                 .iter()
@@ -140,6 +166,18 @@ async fn main() {
                         ));
                     }
                 }
+                Event::WeaponEvolved { kind } => {
+                    evolved_banner = Some((kind.evolved_name().to_string(), 2.2));
+                    for i in 0..48 {
+                        let a = i as f32 * 2.39996;
+                        particles.push((
+                            sim.player,
+                            Vec2::new(a.cos() * 190.0, a.sin() * 190.0),
+                            0.6,
+                            GOLD,
+                        ));
+                    }
+                }
                 Event::LevelUp => {
                     for i in 0..30 {
                         let a = i as f32 * 2.39996;
@@ -151,6 +189,12 @@ async fn main() {
                         ));
                     }
                 }
+            }
+        }
+        if let Some((_, left)) = &mut evolved_banner {
+            *left -= dt;
+            if *left <= 0.0 {
+                evolved_banner = None;
             }
         }
         shake = (shake - dt * 26.0).max(0.0);
@@ -351,21 +395,12 @@ async fn main() {
             draw_circle(sx, sy, 4.5, Color::from_rgba(253, 224, 71, 255));
             draw_circle(sx, sy, 2.0, WHITE);
         }
-        // Orbit blades
-        if sim
-            .weapons
-            .iter()
-            .any(|w| w.kind == duskswarm::WeaponKind::OrbitBlades)
-        {
-            let blades = 2 + sim
-                .weapons
-                .iter()
-                .find(|w| w.kind == duskswarm::WeaponKind::OrbitBlades)
-                .map(|w| w.level)
-                .unwrap_or(1);
+        // Orbit blades (count/radius from the sim, so Blade Ring draws wide)
+        let (blades, ring_radius) = sim.orbit_blades();
+        if blades > 0 {
             for b in 0..blades {
                 let a = sim.orbit_angle + b as f32 * std::f32::consts::TAU / blades as f32;
-                let pos = sim.player + Vec2::new(a.cos(), a.sin()) * 92.0;
+                let pos = sim.player + Vec2::new(a.cos(), a.sin()) * ring_radius;
                 let (sx, sy) = to_screen(pos);
                 draw_circle(sx, sy, 10.0, Color::from_rgba(226, 232, 240, 255));
             }
@@ -524,11 +559,11 @@ async fn main() {
                     Color::from_rgba(167, 139, 250, 255),
                 );
                 draw_text(format!("[{}]", i + 1), x + 14.0, y + 34.0, 24.0, GOLD);
-                draw_text(choice.title(), x + 14.0, y + 74.0, 26.0, WHITE);
+                draw_text(sim.upgrade_title(*choice), x + 14.0, y + 74.0, 26.0, WHITE);
                 // crude wrap
                 let mut line = String::new();
                 let mut ly = y + 108.0;
-                for word in choice.blurb().split_whitespace() {
+                for word in sim.upgrade_blurb(*choice).split_whitespace() {
                     if line.len() + word.len() > 22 {
                         draw_text(
                             &line,

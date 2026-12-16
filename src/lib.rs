@@ -133,6 +133,9 @@ pub struct Projectile {
     pub pierce: u32,
     pub life: f32,
     pub radius: f32,
+    /// Homing turn rate in radians/sec (0 = flies straight). Only the
+    /// evolved Dart Storm sets this.
+    pub homing: f32,
     /// Enemies already hit, so pierce cannot re-hit the same body per frame.
     pub hit_ids: Vec<u64>,
 }
@@ -175,6 +178,21 @@ impl WeaponKind {
             WeaponKind::NovaPulse => "Periodic shockwave around you.",
         }
     }
+    /// Name after evolving at EVOLUTION_LEVEL.
+    pub fn evolved_name(self) -> &'static str {
+        match self {
+            WeaponKind::EmberDarts => "Dart Storm",
+            WeaponKind::OrbitBlades => "Blade Ring",
+            WeaponKind::NovaPulse => "Nova Chain",
+        }
+    }
+    pub fn evolved_blurb(self) -> &'static str {
+        match self {
+            WeaponKind::EmberDarts => "Evolved: +2 darts that bend toward foes.",
+            WeaponKind::OrbitBlades => "Evolved: +3 blades on a wider ring.",
+            WeaponKind::NovaPulse => "Evolved: a second pulse follows 0.45s later.",
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -199,6 +217,18 @@ impl Weapon {
             WeaponKind::NovaPulse => 26.0,
         };
         base * (1.0 + 0.45 * (self.level - 1) as f32)
+    }
+    /// Weapons evolve at level 5 and keep the evolved form through the
+    /// level-8 cap; later levels keep scaling damage/period as before.
+    pub fn evolved(&self) -> bool {
+        self.level >= EVOLUTION_LEVEL
+    }
+    pub fn display_name(&self) -> &'static str {
+        if self.evolved() {
+            self.kind.evolved_name()
+        } else {
+            self.kind.name()
+        }
     }
     fn period(&self) -> f32 {
         match self.kind {
@@ -272,6 +302,9 @@ pub enum Event {
         rewards: u32,
         from_boss: bool,
     },
+    WeaponEvolved {
+        kind: WeaponKind,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -311,6 +344,8 @@ pub struct Sim {
     pub boss_kills: u64,
     pub chests_opened: u64,
     boss_warned: bool,
+    /// Scheduled Nova Chain second pulses: (seconds left, damage, radius).
+    pending_novas: Vec<(f32, f32, f32)>,
     pub events: Vec<Event>,
     pub facing: f32,
     grid: HashMap<(i32, i32), Vec<usize>>,
@@ -324,6 +359,14 @@ pub fn xp_for_level(level: u32) -> u32 {
     5 + level * 3 + level * level / 3
 }
 pub const MAX_WEAPON_LEVEL: u32 = 8;
+/// A weapon evolves the moment it reaches this level.
+pub const EVOLUTION_LEVEL: u32 = 5;
+/// Dart Storm homing turn rate, radians per second.
+pub const DART_STORM_HOMING: f32 = 2.2;
+/// Nova Chain: delay, damage fraction, and radius fraction of pulse two.
+pub const NOVA_CHAIN_DELAY: f32 = 0.45;
+pub const NOVA_CHAIN_DAMAGE: f32 = 0.6;
+pub const NOVA_CHAIN_RADIUS: f32 = 0.85;
 /// Alive-enemy ceiling; the spawner pauses above it (genre-standard cap so
 /// rendering and separation stay bounded while pressure stays lethal).
 pub const MAX_ALIVE: usize = 2600;
@@ -364,6 +407,7 @@ impl Sim {
             boss_kills: 0,
             chests_opened: 0,
             boss_warned: false,
+            pending_novas: Vec::new(),
             events: Vec::new(),
             facing: 1.0,
             grid: HashMap::new(),
@@ -543,11 +587,80 @@ impl Sim {
         best.map(|(_, p)| p)
     }
 
+    /// Orbit blade count and ring radius, for the sim and the client so
+    /// the drawn ring always matches the damaging ring. (0, 92) unowned.
+    pub fn orbit_blades(&self) -> (u32, f32) {
+        match self
+            .weapons
+            .iter()
+            .find(|w| w.kind == WeaponKind::OrbitBlades)
+        {
+            Some(w) if w.evolved() => (2 + w.level + 3, 128.0),
+            Some(w) => (2 + w.level, 92.0),
+            None => (0, 92.0),
+        }
+    }
+
+    /// Draft-card title in context: picking a level-4 weapon evolves it,
+    /// so the card already carries the evolved name.
+    pub fn upgrade_title(&self, upgrade: Upgrade) -> String {
+        match upgrade {
+            Upgrade::Weapon(kind) => match self.weapons.iter().find(|w| w.kind == kind) {
+                Some(w) if w.level + 1 >= EVOLUTION_LEVEL => kind.evolved_name().to_string(),
+                _ => kind.name().to_string(),
+            },
+            other => other.title(),
+        }
+    }
+
+    pub fn upgrade_blurb(&self, upgrade: Upgrade) -> &'static str {
+        match upgrade {
+            Upgrade::Weapon(kind) => match self.weapons.iter().find(|w| w.kind == kind) {
+                Some(w) if w.level + 1 >= EVOLUTION_LEVEL => kind.evolved_blurb(),
+                _ => kind.blurb(),
+            },
+            other => other.blurb(),
+        }
+    }
+
+    fn apply_nova(&mut self, damage: f32, radius: f32, push: f32) {
+        let player = self.player;
+        let mut hits: Vec<usize> = Vec::new();
+        self.for_nearby(player, radius, |i| {
+            if self.enemies[i].pos.dist2(player) < radius * radius {
+                hits.push(i);
+            }
+        });
+        for i in hits {
+            let pos = self.enemies[i].pos;
+            self.push_damage(pos, damage);
+            let e = &mut self.enemies[i];
+            e.hp -= damage;
+            e.flash = 1.0;
+            let away = (e.pos - player).norm() * push;
+            e.pos = e.pos + away;
+        }
+        self.nova_flash = 1.0;
+    }
+
     fn fire_weapons(&mut self, dt: f32) {
         self.orbit_angle += dt * 2.6;
         self.nova_flash = (self.nova_flash - dt * 3.0).max(0.0);
         let mut new_projectiles = Vec::new();
-        let mut nova: Option<(f32, f32)> = None; // (damage, radius)
+        let mut novas: Vec<(f32, f32, f32)> = Vec::new(); // (damage, radius, push)
+                                                          // Nova Chain second pulses come due here, centered on the player
+                                                          // wherever they have moved to by then.
+        let mut due = Vec::new();
+        self.pending_novas.retain_mut(|(left, damage, radius)| {
+            *left -= dt;
+            if *left <= 0.0 {
+                due.push((*damage, *radius, 23.0));
+                false
+            } else {
+                true
+            }
+        });
+        novas.extend(due);
         let mut orbit_hit: Option<f32> = None;
         let dart_target = self.nearest_enemy(self.player, 560.0);
         for w in &mut self.weapons {
@@ -559,7 +672,8 @@ impl Sim {
                 WeaponKind::EmberDarts => {
                     if let Some(target) = dart_target {
                         w.cooldown = w.period();
-                        let count = 1 + (w.level - 1) / 2;
+                        // Dart Storm: two extra darts, each homing.
+                        let count = 1 + (w.level - 1) / 2 + if w.evolved() { 2 } else { 0 };
                         let base = (target - self.player).norm();
                         for i in 0..count {
                             let spread = (i as f32 - (count - 1) as f32 / 2.0) * 0.11;
@@ -573,6 +687,7 @@ impl Sim {
                                 pierce: w.level / 3,
                                 life: 1.1,
                                 radius: 6.0,
+                                homing: if w.evolved() { DART_STORM_HOMING } else { 0.0 },
                             });
                         }
                     } else {
@@ -585,24 +700,26 @@ impl Sim {
                 }
                 WeaponKind::NovaPulse => {
                     w.cooldown = w.period();
-                    nova = Some((w.damage(), 150.0 + 22.0 * w.level as f32));
-                    self.nova_flash = 1.0;
+                    let radius = 150.0 + 22.0 * w.level as f32;
+                    novas.push((w.damage(), radius, 46.0));
+                    if w.evolved() {
+                        self.pending_novas.push((
+                            NOVA_CHAIN_DELAY,
+                            w.damage() * NOVA_CHAIN_DAMAGE,
+                            radius * NOVA_CHAIN_RADIUS,
+                        ));
+                    }
                 }
             }
         }
         self.projectiles.extend(new_projectiles);
 
         if let Some(damage) = orbit_hit {
-            let blades = 2 + self
-                .weapons
-                .iter()
-                .find(|w| w.kind == WeaponKind::OrbitBlades)
-                .map(|w| w.level)
-                .unwrap_or(1);
+            let (blades, ring_radius) = self.orbit_blades();
             let mut hits: Vec<usize> = Vec::new();
             for b in 0..blades {
                 let a = self.orbit_angle + b as f32 * std::f32::consts::TAU / blades as f32;
-                let blade = self.player + Vec2::new(a.cos(), a.sin()) * 92.0;
+                let blade = self.player + Vec2::new(a.cos(), a.sin()) * ring_radius;
                 self.for_nearby(blade, 40.0, |i| {
                     if self.enemies[i].pos.dist2(blade) < 42.0 * 42.0 {
                         hits.push(i);
@@ -619,27 +736,56 @@ impl Sim {
             }
         }
 
-        if let Some((damage, radius)) = nova {
-            let player = self.player;
-            let mut hits: Vec<usize> = Vec::new();
-            self.for_nearby(player, radius, |i| {
-                if self.enemies[i].pos.dist2(player) < radius * radius {
-                    hits.push(i);
-                }
-            });
-            for i in hits {
-                let pos = self.enemies[i].pos;
-                self.push_damage(pos, damage);
-                let e = &mut self.enemies[i];
-                e.hp -= damage;
-                e.flash = 1.0;
-                let push = (e.pos - player).norm() * 46.0;
-                e.pos = e.pos + push;
-            }
+        for (damage, radius, push) in novas {
+            self.apply_nova(damage, radius, push);
         }
     }
 
     fn step_projectiles(&mut self, dt: f32) {
+        // Dart Storm steering: bend each homing dart toward the nearest
+        // enemy within 420px, turn capped at its homing rate. Candidate
+        // checks are bounded so mega-swarms (bench) stay cheap; in real
+        // play the nearest of the first 64 grid neighbours is the nearest.
+        let mut steers: Vec<Option<Vec2>> = vec![None; self.projectiles.len()];
+        for (pi, p) in self.projectiles.iter().enumerate() {
+            if p.homing <= 0.0 {
+                continue;
+            }
+            let mut best: Option<(f32, Vec2)> = None;
+            let mut checked = 0;
+            self.for_nearby_break(p.pos, 420.0, |ei| {
+                if checked >= 64 {
+                    return false;
+                }
+                checked += 1;
+                let e = &self.enemies[ei];
+                let d2 = e.pos.dist2(p.pos);
+                if d2 < 420.0 * 420.0 && best.map(|(b, _)| d2 < b).unwrap_or(true) {
+                    best = Some((d2, e.pos));
+                }
+                true
+            });
+            steers[pi] = best.map(|(_, pos)| pos);
+        }
+        for (p, target) in self.projectiles.iter_mut().zip(steers) {
+            if let Some(target) = target {
+                let speed = p.vel.len();
+                if speed > 1e-6 {
+                    let cur = p.vel.y.atan2(p.vel.x);
+                    let want = (target - p.pos).y.atan2((target - p.pos).x);
+                    let mut diff = want - cur;
+                    while diff > std::f32::consts::PI {
+                        diff -= std::f32::consts::TAU;
+                    }
+                    while diff < -std::f32::consts::PI {
+                        diff += std::f32::consts::TAU;
+                    }
+                    let turn = diff.clamp(-p.homing * dt, p.homing * dt);
+                    let (sin, cos) = (cur + turn).sin_cos();
+                    p.vel = Vec2::new(cos, sin) * speed;
+                }
+            }
+        }
         let mut dead_projectiles = vec![false; self.projectiles.len()];
         for (pi, p) in self.projectiles.iter_mut().enumerate() {
             p.pos = p.pos + p.vel * dt;
@@ -957,7 +1103,11 @@ impl Sim {
         match upgrade {
             Upgrade::Weapon(kind) => {
                 if let Some(w) = self.weapons.iter_mut().find(|w| w.kind == kind) {
+                    let was = w.level;
                     w.level = (w.level + 1).min(MAX_WEAPON_LEVEL);
+                    if was < EVOLUTION_LEVEL && w.level >= EVOLUTION_LEVEL {
+                        self.events.push(Event::WeaponEvolved { kind });
+                    }
                 } else {
                     self.weapons.push(Weapon::new(kind));
                 }
@@ -1137,6 +1287,7 @@ mod tests {
             pierce: 5,
             life: 2.0,
             radius: 6.0,
+            homing: 0.0,
             hit_ids: Vec::new(),
         });
         for _ in 0..30 {
@@ -1279,6 +1430,156 @@ mod tests {
             "boss only closed {} in 6s",
             x0 - boss.pos.x
         );
+    }
+
+    #[test]
+    fn weapons_evolve_at_level_five() {
+        let mut sim = Sim::new(7);
+        for _ in 0..3 {
+            sim.apply_upgrade(Upgrade::Weapon(WeaponKind::EmberDarts));
+        }
+        assert_eq!(sim.weapons[0].level, 4);
+        assert!(!sim.weapons[0].evolved());
+        assert_eq!(sim.weapons[0].display_name(), "Ember Darts");
+        // The draft card already promises the evolution.
+        assert_eq!(
+            sim.upgrade_title(Upgrade::Weapon(WeaponKind::EmberDarts)),
+            "Dart Storm"
+        );
+        sim.events.clear();
+        sim.apply_upgrade(Upgrade::Weapon(WeaponKind::EmberDarts));
+        assert_eq!(sim.weapons[0].level, EVOLUTION_LEVEL);
+        assert!(sim.weapons[0].evolved());
+        assert_eq!(sim.weapons[0].display_name(), "Dart Storm");
+        assert!(sim
+            .events
+            .iter()
+            .any(|e| matches!(e, Event::WeaponEvolved { .. })));
+        assert_eq!(WeaponKind::OrbitBlades.evolved_name(), "Blade Ring");
+        assert_eq!(WeaponKind::NovaPulse.evolved_name(), "Nova Chain");
+    }
+
+    #[test]
+    fn dart_storm_fires_extra_homing_darts() {
+        let mut sim = Sim::new(7);
+        sim.spawn_enemy(Vec2::new(320.0, 0.0), EnemyKind::Brute, 100.0, false);
+        sim.weapons[0].level = 4;
+        sim.weapons[0].cooldown = 0.0;
+        sim.rebuild_grid();
+        sim.fire_weapons(1.0 / 60.0);
+        assert_eq!(sim.projectiles.len(), 2, "level 4 dart count");
+        assert!(sim.projectiles.iter().all(|p| p.homing == 0.0));
+        sim.projectiles.clear();
+        sim.weapons[0].level = 5;
+        sim.weapons[0].cooldown = 0.0;
+        sim.fire_weapons(1.0 / 60.0);
+        assert_eq!(sim.projectiles.len(), 5, "dart storm count");
+        assert!(sim
+            .projectiles
+            .iter()
+            .all(|p| p.homing == DART_STORM_HOMING));
+        // A homing dart bends toward a foe off its line, keeping speed.
+        let mut sim = Sim::new(7);
+        sim.spawn_enemy(Vec2::new(220.0, 0.0), EnemyKind::Brute, 100.0, false);
+        sim.projectiles.push(Projectile {
+            pos: Vec2::ZERO,
+            vel: Vec2::new(0.0, 640.0),
+            damage: 10.0,
+            pierce: 0,
+            life: 2.0,
+            radius: 6.0,
+            homing: DART_STORM_HOMING,
+            hit_ids: Vec::new(),
+        });
+        sim.rebuild_grid();
+        sim.step_projectiles(1.0 / 60.0);
+        let v = sim.projectiles[0].vel;
+        assert!(v.x > 10.0, "did not bend toward foe: {v:?}");
+        assert!((v.len() - 640.0).abs() < 1.0, "speed changed: {}", v.len());
+    }
+
+    #[test]
+    fn blade_ring_adds_blades_and_widens() {
+        let mut sim = Sim::new(7);
+        sim.apply_upgrade(Upgrade::Weapon(WeaponKind::OrbitBlades));
+        let orbit = sim
+            .weapons
+            .iter_mut()
+            .find(|w| w.kind == WeaponKind::OrbitBlades)
+            .unwrap();
+        orbit.level = 4;
+        assert_eq!(sim.orbit_blades(), (6, 92.0));
+        // A foe at 150px is outside the level-4 ring's reach (92+42).
+        sim.spawn_enemy(Vec2::new(150.0, 0.0), EnemyKind::Brute, 100.0, false);
+        let hp0 = sim.enemies[0].hp;
+        for w in &mut sim.weapons {
+            w.cooldown = 0.0;
+        }
+        sim.rebuild_grid();
+        sim.fire_weapons(1.0 / 60.0);
+        // Only darts may have hit (they fly, not teleport): no damage yet.
+        assert_eq!(sim.enemies[0].hp, hp0);
+        sim.projectiles.clear();
+        let orbit = sim
+            .weapons
+            .iter_mut()
+            .find(|w| w.kind == WeaponKind::OrbitBlades)
+            .unwrap();
+        orbit.level = 5;
+        assert_eq!(sim.orbit_blades(), (10, 128.0));
+        for w in &mut sim.weapons {
+            w.cooldown = 10.0;
+        }
+        sim.weapons
+            .iter_mut()
+            .find(|w| w.kind == WeaponKind::OrbitBlades)
+            .unwrap()
+            .cooldown = 0.0;
+        sim.rebuild_grid();
+        sim.fire_weapons(1.0 / 60.0);
+        assert!(sim.enemies[0].hp < hp0, "blade ring did not reach 150px");
+    }
+
+    #[test]
+    fn nova_chain_fires_a_second_delayed_pulse() {
+        let mut sim = Sim::new(7);
+        sim.weapons.clear();
+        sim.apply_upgrade(Upgrade::Weapon(WeaponKind::NovaPulse));
+        sim.weapons[0].level = 5;
+        sim.weapons[0].cooldown = 0.0;
+        sim.spawn_enemy(Vec2::new(110.0, 0.0), EnemyKind::Brute, 100.0, false);
+        let hp0 = sim.enemies[0].hp;
+        let dmg = sim.weapons[0].damage();
+        sim.rebuild_grid();
+        sim.fire_weapons(1.0 / 60.0);
+        let after_first = hp0 - sim.enemies[0].hp;
+        assert!(
+            (after_first - dmg).abs() < 0.01,
+            "first pulse {after_first}"
+        );
+        assert_eq!(sim.pending_novas.len(), 1);
+        // 0.45s later the chain pulse lands at 60% damage; the weapon
+        // itself is still on cooldown (period 1.5s at level 5).
+        for _ in 0..40 {
+            sim.rebuild_grid();
+            sim.fire_weapons(1.0 / 60.0);
+        }
+        let total = hp0 - sim.enemies[0].hp;
+        let want = dmg * (1.0 + NOVA_CHAIN_DAMAGE);
+        assert!(
+            (total - want).abs() < 0.01,
+            "chain total {total} want {want}"
+        );
+        assert!(sim.pending_novas.is_empty());
+        // Unevolved nova schedules nothing.
+        let mut sim = Sim::new(7);
+        sim.weapons.clear();
+        sim.apply_upgrade(Upgrade::Weapon(WeaponKind::NovaPulse));
+        sim.weapons[0].level = 4;
+        sim.weapons[0].cooldown = 0.0;
+        sim.rebuild_grid();
+        sim.fire_weapons(1.0 / 60.0);
+        assert!(sim.pending_novas.is_empty());
     }
 
     #[test]

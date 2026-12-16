@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.4.0 - 2026-12-16
+- Weapon evolutions at level 5, in the deterministic sim core:
+  Ember Darts -> Dart Storm (+2 projectiles, homing at 2.2 rad/s toward
+  the nearest foe within 420px), Orbit Blades -> Blade Ring (+3 blades,
+  ring radius 92 -> 128), Nova Pulse -> Nova Chain (second pulse 0.45s
+  later at 60% damage and 85% radius, centered where you stand then).
+  Evolved form is kept through the level-8 cap.
+- Draft cards promise the evolution at level 4, the HUD lists weapons
+  with evolved names, and evolving fires a banner plus a particle burst.
+- Audit bot, 10 minutes, before -> after: seed 7 level 28 -> 22, kills
+  7942 -> 7604, end HP 148/225 -> 9/125, boss killed both; seed 42
+  level 23 -> 24, kills 6965 -> 6005, end HP 32/125 -> 62/125, boss
+  killed both. Kill totals are bounded by the 2600 alive-enemy spawn
+  cap and chest luck swings the draft, so the honest read is: the bot
+  is still pressured to near-death on seed 7 and the boss still dies;
+  evolutions are a power jump, not a free win.
+- 21 sim tests (4 new: evolution threshold/names/event, dart storm
+  count + homing bend, blade ring count/radius/reach, nova chain
+  delayed pulse).
+
 ## 0.3.0 - 2026-12-16
 - Boss wave every 5 minutes: 10-second warning banner, Dusk Warden boss
   with health bar, locked-line charge lunge every 7 seconds, health
