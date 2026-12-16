@@ -1,0 +1,32 @@
+[package]
+name = "duskswarm"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "A bullet-heaven survival game in Rust. Survive the dusk, outgrow the swarm."
+repository = "https://github.com/aniketatgithub/duskswarm"
+
+[features]
+default = ["gui"]
+gui = ["dep:macroquad"]
+
+[dependencies]
+macroquad = { version = "0.4", optional = true }
+
+[[bin]]
+name = "duskswarm"
+path = "src/main.rs"
+required-features = ["gui"]
+
+[[bin]]
+name = "bench"
+path = "src/bin/bench.rs"
+
+[[bin]]
+name = "gif"
+path = "src/bin/gif.rs"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
