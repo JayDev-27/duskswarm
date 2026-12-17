@@ -161,6 +161,7 @@ pub enum WeaponKind {
     EmberDarts,
     OrbitBlades,
     NovaPulse,
+    GraveArc,
 }
 
 impl WeaponKind {
@@ -169,6 +170,7 @@ impl WeaponKind {
             WeaponKind::EmberDarts => "Ember Darts",
             WeaponKind::OrbitBlades => "Orbit Blades",
             WeaponKind::NovaPulse => "Nova Pulse",
+            WeaponKind::GraveArc => "Grave Arc",
         }
     }
     pub fn blurb(self) -> &'static str {
@@ -176,6 +178,7 @@ impl WeaponKind {
             WeaponKind::EmberDarts => "Hurls darts at the nearest foe.",
             WeaponKind::OrbitBlades => "Blades circle you, shredding contact.",
             WeaponKind::NovaPulse => "Periodic shockwave around you.",
+            WeaponKind::GraveArc => "Lightning that leaps between foes.",
         }
     }
     /// Name after evolving at EVOLUTION_LEVEL.
@@ -184,6 +187,7 @@ impl WeaponKind {
             WeaponKind::EmberDarts => "Dart Storm",
             WeaponKind::OrbitBlades => "Blade Ring",
             WeaponKind::NovaPulse => "Nova Chain",
+            WeaponKind::GraveArc => "Stormreap",
         }
     }
     pub fn evolved_blurb(self) -> &'static str {
@@ -191,6 +195,7 @@ impl WeaponKind {
             WeaponKind::EmberDarts => "Evolved: +2 darts that bend toward foes.",
             WeaponKind::OrbitBlades => "Evolved: +3 blades on a wider ring.",
             WeaponKind::NovaPulse => "Evolved: a second pulse follows 0.45s later.",
+            WeaponKind::GraveArc => "Evolved: +3 jumps, longer leaps, gentler falloff.",
         }
     }
 }
@@ -290,6 +295,7 @@ impl Weapon {
             WeaponKind::EmberDarts => 16.0,
             WeaponKind::OrbitBlades => 22.0,
             WeaponKind::NovaPulse => 26.0,
+            WeaponKind::GraveArc => 30.0,
         };
         base * (1.0 + 0.45 * (self.level - 1) as f32)
     }
@@ -310,7 +316,13 @@ impl Weapon {
             WeaponKind::EmberDarts => (0.62 - 0.05 * self.level as f32).max(0.18),
             WeaponKind::OrbitBlades => 0.30,
             WeaponKind::NovaPulse => (2.4 - 0.18 * self.level as f32).max(0.9),
+            WeaponKind::GraveArc => (1.7 - 0.09 * self.level as f32).max(0.85),
         }
+    }
+    /// Grave Arc chain length: extra foes struck after the first.
+    /// Stormreap (evolved) adds three more jumps.
+    pub fn arc_jumps(&self) -> u32 {
+        2 + self.level / 2 + if self.evolved() { 3 } else { 0 }
     }
 }
 
@@ -380,6 +392,11 @@ pub enum Event {
     WeaponEvolved {
         kind: WeaponKind,
     },
+    /// One Grave Arc segment, for the client to draw as lightning.
+    Arc {
+        from: Vec2,
+        to: Vec2,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -443,6 +460,14 @@ pub const DART_STORM_HOMING: f32 = 2.2;
 pub const NOVA_CHAIN_DELAY: f32 = 0.45;
 pub const NOVA_CHAIN_DAMAGE: f32 = 0.6;
 pub const NOVA_CHAIN_RADIUS: f32 = 0.85;
+/// Grave Arc: first-strike range from the player, leap range between
+/// foes, and per-jump damage falloff. Stormreap leaps farther with a
+/// gentler falloff.
+pub const ARC_RANGE: f32 = 460.0;
+pub const ARC_JUMP_RANGE: f32 = 190.0;
+pub const ARC_EVOLVED_JUMP_RANGE: f32 = 260.0;
+pub const ARC_FALLOFF: f32 = 0.75;
+pub const ARC_EVOLVED_FALLOFF: f32 = 0.9;
 /// Alive-enemy ceiling; the spawner pauses above it (genre-standard cap so
 /// rendering and separation stay bounded while pressure stays lethal).
 pub const MAX_ALIVE: usize = 2600;
@@ -754,7 +779,9 @@ impl Sim {
         });
         novas.extend(due);
         let mut orbit_hit: Option<f32> = None;
+        let mut arcs: Vec<(f32, u32, bool)> = Vec::new(); // (damage, jumps, evolved)
         let dart_target = self.nearest_enemy(self.player, 560.0);
+        let arc_target = self.nearest_enemy(self.player, ARC_RANGE).is_some();
         for w in &mut self.weapons {
             w.cooldown -= dt;
             if w.cooldown > 0.0 {
@@ -789,6 +816,16 @@ impl Sim {
                 WeaponKind::OrbitBlades => {
                     w.cooldown = w.period();
                     orbit_hit = Some(w.damage());
+                }
+                WeaponKind::GraveArc => {
+                    // Hold the charge until a foe is in first-strike
+                    // range, like darts hold for a target.
+                    if arc_target {
+                        w.cooldown = w.period();
+                        arcs.push((w.damage(), w.arc_jumps(), w.evolved()));
+                    } else {
+                        w.cooldown = 0.08;
+                    }
                 }
                 WeaponKind::NovaPulse => {
                     w.cooldown = w.period();
@@ -830,6 +867,59 @@ impl Sim {
 
         for (damage, radius, push) in novas {
             self.apply_nova(damage, radius, push);
+        }
+        for (damage, jumps, evolved) in arcs {
+            self.apply_arc(damage, jumps, evolved);
+        }
+    }
+
+    /// Grave Arc: strike the nearest foe in ARC_RANGE, then leap to the
+    /// nearest unstruck foe within jump range of the last victim, up to
+    /// `jumps` extra foes. Damage falls off per jump. Ties break by
+    /// enemy id so the chain is deterministic. Each segment is an
+    /// Event::Arc for the client; the sim never reads events back.
+    fn apply_arc(&mut self, damage: f32, jumps: u32, evolved: bool) {
+        let jump_range = if evolved {
+            ARC_EVOLVED_JUMP_RANGE
+        } else {
+            ARC_JUMP_RANGE
+        };
+        let falloff = if evolved {
+            ARC_EVOLVED_FALLOFF
+        } else {
+            ARC_FALLOFF
+        };
+        let mut struck: Vec<u64> = Vec::new();
+        let mut from = self.player;
+        let mut range = ARC_RANGE;
+        let mut amount = damage;
+        for _ in 0..=jumps {
+            let mut best: Option<(f32, u64, usize)> = None;
+            for (i, e) in self.enemies.iter().enumerate() {
+                if e.hp <= 0.0 || struck.contains(&e.id) {
+                    continue;
+                }
+                let d2 = e.pos.dist2(from);
+                if d2 < range * range
+                    && best
+                        .map(|(b, id, _)| d2 < b || (d2 == b && e.id < id))
+                        .unwrap_or(true)
+                {
+                    best = Some((d2, e.id, i));
+                }
+            }
+            let Some((_, id, i)) = best else { break };
+            let pos = self.enemies[i].pos;
+            if self.events.len() < 240 {
+                self.events.push(Event::Arc { from, to: pos });
+            }
+            self.push_damage(pos, amount);
+            self.enemies[i].hp -= amount;
+            self.enemies[i].flash = 1.0;
+            struck.push(id);
+            from = pos;
+            range = jump_range;
+            amount *= falloff;
         }
     }
 
@@ -1132,6 +1222,7 @@ impl Sim {
             WeaponKind::EmberDarts,
             WeaponKind::OrbitBlades,
             WeaponKind::NovaPulse,
+            WeaponKind::GraveArc,
         ] {
             let maxed = self
                 .weapons
@@ -1973,5 +2064,92 @@ mod tests {
             Meta::from_save_string("character=nope\n").character,
             Character::Ashling
         );
+    }
+    #[test]
+    fn grave_arc_chains_with_falloff_and_never_restrikes() {
+        let mut sim = Sim::new(7);
+        sim.weapons.clear();
+        sim.apply_upgrade(Upgrade::Weapon(WeaponKind::GraveArc));
+        // A line of tanky foes 150px apart: first at 200px from the
+        // player, each next inside the 190px leap range of the last.
+        for i in 0..6 {
+            sim.spawn_enemy(
+                Vec2::new(200.0 + 150.0 * i as f32, 0.0),
+                EnemyKind::Brute,
+                100.0,
+                false,
+            );
+        }
+        let hp0: Vec<f32> = sim.enemies.iter().map(|e| e.hp).collect();
+        sim.weapons[0].cooldown = 0.0;
+        sim.rebuild_grid();
+        sim.fire_weapons(1.0 / 60.0);
+        // Level 1: first strike + 2 jumps = 3 foes, damage 30, 22.5, 16.875.
+        let dealt: Vec<f32> = sim
+            .enemies
+            .iter()
+            .zip(&hp0)
+            .map(|(e, h)| h - e.hp)
+            .collect();
+        assert!((dealt[0] - 30.0).abs() < 0.01, "{dealt:?}");
+        assert!((dealt[1] - 30.0 * ARC_FALLOFF).abs() < 0.01, "{dealt:?}");
+        assert!(
+            (dealt[2] - 30.0 * ARC_FALLOFF * ARC_FALLOFF).abs() < 0.01,
+            "{dealt:?}"
+        );
+        assert!(dealt[3..].iter().all(|d| *d == 0.0), "{dealt:?}");
+        let segments = sim
+            .events
+            .iter()
+            .filter(|e| matches!(e, Event::Arc { .. }))
+            .count();
+        assert_eq!(segments, 3);
+        // No foe in first-strike range: the charge is held, not spent.
+        let mut sim = Sim::new(7);
+        sim.weapons.clear();
+        sim.apply_upgrade(Upgrade::Weapon(WeaponKind::GraveArc));
+        sim.spawn_enemy(Vec2::new(900.0, 0.0), EnemyKind::Brute, 100.0, false);
+        sim.weapons[0].cooldown = 0.0;
+        sim.rebuild_grid();
+        sim.fire_weapons(1.0 / 60.0);
+        assert!(sim.weapons[0].cooldown <= 0.08);
+        assert!(!sim.events.iter().any(|e| matches!(e, Event::Arc { .. })));
+    }
+
+    #[test]
+    fn stormreap_jumps_farther_and_more_often() {
+        let mut sim = Sim::new(7);
+        sim.weapons.clear();
+        sim.apply_upgrade(Upgrade::Weapon(WeaponKind::GraveArc));
+        assert_eq!(sim.weapons[0].arc_jumps(), 2);
+        for _ in 0..4 {
+            sim.apply_upgrade(Upgrade::Weapon(WeaponKind::GraveArc));
+        }
+        assert_eq!(sim.weapons[0].level, EVOLUTION_LEVEL);
+        assert_eq!(sim.weapons[0].display_name(), "Stormreap");
+        assert_eq!(sim.weapons[0].arc_jumps(), 2 + 2 + 3);
+        // Foes 240px apart: beyond the 190px base leap, inside
+        // Stormreap's 260px leap, so the whole line is struck.
+        for i in 0..5 {
+            sim.spawn_enemy(
+                Vec2::new(200.0 + 240.0 * i as f32, 0.0),
+                EnemyKind::Brute,
+                100.0,
+                false,
+            );
+        }
+        let hp0: Vec<f32> = sim.enemies.iter().map(|e| e.hp).collect();
+        sim.events.clear();
+        sim.weapons[0].cooldown = 0.0;
+        sim.rebuild_grid();
+        sim.fire_weapons(1.0 / 60.0);
+        assert!(
+            sim.enemies.iter().zip(&hp0).all(|(e, h)| e.hp < *h),
+            "stormreap did not leap the full line"
+        );
+        // Gentler falloff: second foe takes 90% of the first hit.
+        let d0 = hp0[0] - sim.enemies[0].hp;
+        let d1 = hp0[1] - sim.enemies[1].hp;
+        assert!((d1 / d0 - ARC_EVOLVED_FALLOFF).abs() < 0.01);
     }
 }

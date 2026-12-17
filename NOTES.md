@@ -1,6 +1,6 @@
 # Duskswarm notes
 
-Repo: https://github.com/aniketatgithub/duskswarm (v0.6.0, Dec 16 2026)
+Repo: https://github.com/aniketatgithub/duskswarm (v0.7.0, Dec 17 2026)
 Local: ~/workspace/games/duskswarm. Rust toolchain: ~/workspace/.cargo-dusk/bin/cargo
 (RUSTUP_HOME=~/workspace/.rustup-dusk CARGO_HOME=~/workspace/.cargo-dusk, CARGO_BUILD_JOBS=2)
 
@@ -44,3 +44,14 @@ armor Nova. Character data in core, pre-run select (1-3/click), C on
 game over reselects, persisted character= in save, meta stacks.
 27 tests, clippy/fmt clean. Open: #1 audio, #3 TOML, #4 pause,
 #5 fourth weapon. Next queue: fourth weapon (#5) or pause (#4)/WASM.
+
+## v0.7.0 Grave Arc (2026-12-17, closes #5)
+Fourth weapon: chain lightning, nearest within 460, leaps 190px,
+2+level/2 jumps, dmg 30, falloff 0.75/jump, charge held out of
+range. Evolves Stormreap: +3 jumps, 260px leaps, 0.9 falloff.
+Event::Arc segments drawn as jagged fading lines in client.
+Audit before->after: seed7 L22/7604/HP9 alive -> L25/6545 died 583s;
+seed42 L24/6005/HP62 -> L26/6730/HP29; boss killed both both.
+Draft dilution makes bot more fragile; dmg38 trial was worse on
+seed7 (died 427s), kept 30. 29 tests. Open: #1 audio, #3 TOML,
+#4 pause, #7 audit --character. Next: pause (#4) or WASM/itch.

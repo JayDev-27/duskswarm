@@ -46,12 +46,15 @@ Progress saves to `duskswarm-save.txt` (override with `DUSKSWARM_SAVE`).
   (fast, wide gem magnet, fragile, Orbit Blades), Cinder Bulwark (slow,
   armored, deep health pool, Nova Pulse). Chosen on a pre-run screen
   and persisted in the save; meta ranks stack on top.
-- **3 auto-weapons**: Ember Darts (nearest-target), Orbit Blades, Nova Pulse.
-  Each levels up: more projectiles, pierce, bigger shockwaves.
+- **4 auto-weapons**: Ember Darts (nearest-target), Orbit Blades, Nova Pulse,
+  and Grave Arc, lightning that strikes the nearest foe then leaps to
+  nearby foes with falling damage. Each levels up: more projectiles,
+  pierce, bigger shockwaves, longer chains.
 - **Weapon evolutions at level 5**: Ember Darts become Dart Storm (+2
   homing darts), Orbit Blades become Blade Ring (+3 blades on a wider
   ring), Nova Pulse becomes Nova Chain (a second pulse 0.45s later at
-  60% damage). The draft card and HUD show the evolved name.
+  60% damage), Grave Arc becomes Stormreap (+3 jumps, longer leaps,
+  gentler falloff). The draft card and HUD show the evolved name.
 - **4 enemy kinds** plus elites: Husks, fast Skitters, tank Brutes, Wraiths.
 - **Boss waves every 5 minutes**: a warning banner counts down, then the
   Dusk Warden arrives - fast, huge, and it lunges on a locked line every

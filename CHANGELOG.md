@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.7.0 - 2026-12-17
+- Fourth weapon (closes #5): Grave Arc, chain lightning in the sim
+  core. Strikes the nearest foe within 460px, then leaps to the
+  nearest unstruck foe within 190px, 2 + level/2 jumps, damage 30
+  scaling with level and falling to 75% per jump. The charge is held
+  while no foe is in range. At level 5 it evolves into Stormreap:
+  +3 jumps, 260px leaps, 90% falloff. Joins the level-up draft and
+  chest reward pool; each segment is an Event::Arc the client draws
+  as fading jagged lightning. Ties break by enemy id, so chains are
+  deterministic.
+- Audit bot, 10 minutes, before -> after: seed 7 level 22 -> 25,
+  kills 7604 -> 6545, survived at HP 9/125 -> died at 583s; seed 42
+  level 24 -> 26, kills 6005 -> 6730, end HP 62/125 -> 29/100, boss
+  killed both seeds both times. Honest read: a fourth weapon dilutes
+  the draft (levels split four ways, fewer survival picks), so the
+  bot is more fragile even as seed 42 kills more. A damage buff to 38
+  was tried and made seed 7 die earlier (427s) while seed 42 got
+  easier, which is draft/chest luck dominating; 30 stays.
+- 29 sim tests (2 new: chain order/falloff/no-restrike/held charge,
+  Stormreap jump count, leap range and falloff).
+
 ## 0.6.0 - 2026-12-16
 - Characters (closes #6): three selectable loadouts defined as data in
   the sim core - Ember Ashling (100 HP, balanced, Ember Darts), Sable

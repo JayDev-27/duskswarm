@@ -35,6 +35,7 @@ async fn main() {
     let mut last_earned = 0u64;
     let mut particles: Vec<(Vec2, Vec2, f32, Color)> = Vec::new();
     let mut dmg_numbers: Vec<(Vec2, f32, f32, bool)> = Vec::new();
+    let mut arcs: Vec<(Vec2, Vec2, f32)> = Vec::new();
     let mut shake = 0.0f32;
     let mut hurt_flash = 0.0f32;
     let mut evolved_banner: Option<(String, f32)> = None;
@@ -255,6 +256,9 @@ async fn main() {
                         ));
                     }
                 }
+                Event::Arc { from, to } => {
+                    arcs.push((from, to, 0.18));
+                }
                 Event::LevelUp => {
                     for i in 0..30 {
                         let a = i as f32 * 2.39996;
@@ -287,6 +291,10 @@ async fn main() {
             d.2 -= dt;
         }
         dmg_numbers.retain(|d| d.2 > 0.0);
+        for a in arcs.iter_mut() {
+            a.2 -= dt;
+        }
+        arcs.retain(|a| a.2 > 0.0);
 
         // ---- render ----
         clear_background(Color::from_rgba(16, 14, 28, 255));
@@ -471,6 +479,42 @@ async fn main() {
             draw_circle(sx, sy, 8.0, Color::from_rgba(251, 146, 60, 90));
             draw_circle(sx, sy, 4.5, Color::from_rgba(253, 224, 71, 255));
             draw_circle(sx, sy, 2.0, WHITE);
+        }
+        // Grave Arc lightning: jagged segments fading over 0.18s. The
+        // midpoint offsets are a hash of the endpoints, so a segment
+        // does not jitter between frames while it fades.
+        for (from, to, life) in &arcs {
+            let alpha = (life / 0.18 * 255.0).clamp(0.0, 255.0) as u8;
+            let mut prev = to_screen(*from);
+            for seg in 1..=4 {
+                let t = seg as f32 / 4.0;
+                let mut p = *from + (*to - *from) * t;
+                if seg < 4 {
+                    let h = ((from.x * 12.9898 + to.y * 78.233 + seg as f32 * 37.719).sin()
+                        * 43758.547)
+                        .fract();
+                    let perp = Vec2::new(-(to.y - from.y), to.x - from.x).norm();
+                    p = p + perp * (h - 0.5) * 34.0;
+                }
+                let cur = to_screen(p);
+                draw_line(
+                    prev.0,
+                    prev.1,
+                    cur.0,
+                    cur.1,
+                    3.0,
+                    Color::from_rgba(165, 243, 252, alpha),
+                );
+                draw_line(
+                    prev.0,
+                    prev.1,
+                    cur.0,
+                    cur.1,
+                    1.2,
+                    Color::from_rgba(255, 255, 255, alpha),
+                );
+                prev = cur;
+            }
         }
         // Orbit blades (count/radius from the sim, so Blade Ring draws wide)
         let (blades, ring_radius) = sim.orbit_blades();
