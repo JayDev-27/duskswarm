@@ -35,7 +35,9 @@ cargo run --release
 ```
 
 WASD or arrow keys to move. On level-up, click a card or press 1/2/3.
-Press R after death to run again.
+After death, embers from the run bank into permanent upgrades: press
+1-5 on the game-over screen to buy ranks, R to run again. Progress
+saves to `duskswarm-save.txt` (override with `DUSKSWARM_SAVE`).
 
 ## What's inside
 
@@ -50,6 +52,11 @@ Press R after death to run again.
   Dusk Warden arrives - fast, huge, and it lunges on a locked line every
   7 seconds so straight-line kiting is not a free win. A boss health bar
   tracks the fight.
+- **Meta-progression**: every run banks embers (kills, level, boss
+  kills, survival time) that buy permanent ranks in five tracks -
+  vitality, swiftness, magnetism, warding, greed - five ranks each,
+  saved between sessions. A fresh save changes nothing, so audit and
+  bench numbers stay comparable.
 - **Reward chests**: elites drop a 1-reward chest, bosses a 3-reward chest.
   Walk over one and the rewards roll from the level-up pool and apply at
   once.
@@ -74,7 +81,7 @@ cargo run --release --bin gif -- frames && python3 docs/make_gif.py frames docs/
 ## Roadmap
 
 - More weapons
-- Meta-progression between runs, multiple characters
+- Multiple characters with distinct starting weapons
 - WASM build so it runs in the browser
 - Mod support: data-driven weapons and enemies
 

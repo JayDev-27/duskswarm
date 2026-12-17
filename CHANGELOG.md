@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.5.0 - 2026-12-16
+- Meta-progression between runs, in the deterministic sim core: every
+  run banks embers (kills/25 + level x2 + boss kills x50 + survival
+  minutes x10, scaled by Ember Greed) that buy permanent ranks in
+  five tracks (Ember Vitality +10 HP, Dusk Swiftness +3% speed, Grave
+  Magnetism +15% pickup radius, Warding Weave -2% contact damage,
+  Ember Greed +10% embers), five ranks each at 40/110/240/430/680
+  embers. Maxing all five tracks costs 7,500 embers, roughly fifteen
+  strong 10-minute runs; a first strong run (~500 embers) buys the
+  opening ranks.
+- Game-over screen is the shop (keys 1-5 buy, R runs again), HUD shows
+  the ember balance, progress persists in a versioned plain-text save
+  (`duskswarm-save.txt`, `DUSKSWARM_SAVE` overrides) with a tolerant
+  parser: junk lines and out-of-range ranks are ignored/clamped.
+- A fresh save applies no modifiers, so audit-bot and bench numbers
+  are unchanged from v0.4.0.
+- 25 sim tests (4 new: cost curve and buy rules, payout/award math,
+  ranks applied to a fresh sim, save round-trip and junk tolerance).
+
 ## 0.4.0 - 2026-12-16
 - Weapon evolutions at level 5, in the deterministic sim core:
   Ember Darts -> Dart Storm (+2 projectiles, homing at 2.2 rad/s toward

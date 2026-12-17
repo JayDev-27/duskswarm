@@ -1,4 +1,18 @@
-use duskswarm::{EnemyKind, Event, Input, Sim, Vec2};
+use duskswarm::{EnemyKind, Event, Input, Meta, MetaUpgrade, Sim, Vec2};
+
+/// Meta-progression save file, next to wherever the game is launched.
+/// DUSKSWARM_SAVE overrides the path (tests, portable installs).
+fn save_path() -> String {
+    std::env::var("DUSKSWARM_SAVE").unwrap_or_else(|_| "duskswarm-save.txt".to_string())
+}
+fn load_meta() -> Meta {
+    std::fs::read_to_string(save_path())
+        .map(|t| Meta::from_save_string(&t))
+        .unwrap_or_default()
+}
+fn store_meta(meta: &Meta) {
+    let _ = std::fs::write(save_path(), meta.to_save_string());
+}
 use macroquad::prelude::*;
 
 fn window_conf() -> Conf {
@@ -12,7 +26,10 @@ fn window_conf() -> Conf {
 
 #[macroquad::main(window_conf)]
 async fn main() {
-    let mut sim = Sim::new(20261216);
+    let mut meta = load_meta();
+    let mut sim = Sim::with_meta(20261216, &meta);
+    let mut awarded = false;
+    let mut last_earned = 0u64;
     let mut particles: Vec<(Vec2, Vec2, f32, Color)> = Vec::new();
     let mut dmg_numbers: Vec<(Vec2, f32, f32, bool)> = Vec::new();
     let mut shake = 0.0f32;
@@ -34,8 +51,32 @@ async fn main() {
             dir.y += 1.0;
         }
 
+        // Bank the run's embers exactly once, then the game-over screen
+        // is the meta shop: keys 1-5 buy permanent ranks, R runs again.
+        if sim.game_over && !awarded {
+            awarded = true;
+            last_earned = meta.award_run(&sim);
+            store_meta(&meta);
+        }
+        if sim.game_over {
+            for (i, key) in [
+                KeyCode::Key1,
+                KeyCode::Key2,
+                KeyCode::Key3,
+                KeyCode::Key4,
+                KeyCode::Key5,
+            ]
+            .iter()
+            .enumerate()
+            {
+                if is_key_pressed(*key) && meta.buy(MetaUpgrade::ALL[i]) {
+                    store_meta(&meta);
+                }
+            }
+        }
         if sim.game_over && is_key_pressed(KeyCode::R) {
-            sim = Sim::new(20261216 + sim.kills);
+            sim = Sim::with_meta(20261216 + sim.kills, &meta);
+            awarded = false;
         }
         if sim.boss_in() <= duskswarm::BOSS_WARNING_LEAD {
             let pulse = ((get_time() * 5.0).sin() * 0.5 + 0.5) as f32;
@@ -506,6 +547,13 @@ async fn main() {
             24.0,
             Color::from_rgba(203, 213, 225, 255),
         );
+        draw_text(
+            format!("Embers {}", meta.embers),
+            16.0,
+            170.0,
+            20.0,
+            Color::from_rgba(251, 191, 36, 255),
+        );
         // XP bar
         draw_rectangle(
             0.0,
@@ -614,10 +662,50 @@ async fn main() {
                 WHITE,
             );
             draw_text(
-                "Press R to run again",
-                screen_width() / 2.0 - 110.0,
-                screen_height() / 2.0 + 56.0,
-                26.0,
+                format!(
+                    "+{last_earned} embers banked   Balance {}   Runs {}",
+                    meta.embers, meta.runs
+                ),
+                screen_width() / 2.0 - 210.0,
+                screen_height() / 2.0 + 44.0,
+                24.0,
+                Color::from_rgba(251, 191, 36, 255),
+            );
+            for (i, upgrade) in MetaUpgrade::ALL.iter().enumerate() {
+                let y = screen_height() / 2.0 + 84.0 + i as f32 * 30.0;
+                let rank = meta.rank(*upgrade);
+                let pips: String = (0..duskswarm::META_MAX_RANK)
+                    .map(|r| if r < rank { '#' } else { '-' })
+                    .collect();
+                let price = match meta.cost(*upgrade) {
+                    Some(c) => format!("{c} embers"),
+                    None => "MAX".to_string(),
+                };
+                let affordable = meta.can_buy(*upgrade);
+                draw_text(
+                    format!(
+                        "[{}] {} [{}] {} - {}",
+                        i + 1,
+                        upgrade.name(),
+                        pips,
+                        price,
+                        upgrade.blurb()
+                    ),
+                    screen_width() / 2.0 - 330.0,
+                    y,
+                    22.0,
+                    if affordable {
+                        WHITE
+                    } else {
+                        Color::from_rgba(120, 128, 150, 255)
+                    },
+                );
+            }
+            draw_text(
+                "Press 1-5 to buy permanent ranks, R to run again",
+                screen_width() / 2.0 - 250.0,
+                screen_height() / 2.0 + 84.0 + 5.0 * 30.0 + 12.0,
+                24.0,
                 Color::from_rgba(203, 213, 225, 255),
             );
         }

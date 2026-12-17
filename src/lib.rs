@@ -414,6 +414,13 @@ impl Sim {
         }
     }
 
+    /// Fresh run with permanent meta-progression ranks applied.
+    pub fn with_meta(seed: u64, meta: &Meta) -> Self {
+        let mut sim = Self::new(seed);
+        meta.apply_to(&mut sim);
+        sim
+    }
+
     pub fn spawn_enemy(&mut self, pos: Vec2, kind: EnemyKind, hp_scale: f32, elite: bool) {
         let (hp, speed, radius, dps) = kind.stats();
         let hp = hp * hp_scale * if elite { 14.0 } else { 1.0 };
@@ -1157,6 +1164,164 @@ impl Sim {
     }
 }
 
+/// Permanent meta-progression: embers earned per run buy ranked upgrades
+/// that apply to every future run. Pure data + math in the sim core (no
+/// IO): the client owns the save file, tests own the economy. A fresh
+/// Meta changes nothing, so audit/bench numbers stay comparable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MetaUpgrade {
+    Vitality,
+    Swiftness,
+    Magnetism,
+    Warding,
+    Greed,
+}
+
+impl MetaUpgrade {
+    pub const ALL: [MetaUpgrade; 5] = [
+        MetaUpgrade::Vitality,
+        MetaUpgrade::Swiftness,
+        MetaUpgrade::Magnetism,
+        MetaUpgrade::Warding,
+        MetaUpgrade::Greed,
+    ];
+    pub fn name(self) -> &'static str {
+        match self {
+            MetaUpgrade::Vitality => "Ember Vitality",
+            MetaUpgrade::Swiftness => "Dusk Swiftness",
+            MetaUpgrade::Magnetism => "Grave Magnetism",
+            MetaUpgrade::Warding => "Warding Weave",
+            MetaUpgrade::Greed => "Ember Greed",
+        }
+    }
+    pub fn blurb(self) -> &'static str {
+        match self {
+            MetaUpgrade::Vitality => "+10 max health per rank.",
+            MetaUpgrade::Swiftness => "+3% movement speed per rank.",
+            MetaUpgrade::Magnetism => "+15% gem pickup radius per rank.",
+            MetaUpgrade::Warding => "Take 2% less contact damage per rank.",
+            MetaUpgrade::Greed => "+10% embers earned per rank.",
+        }
+    }
+    fn index(self) -> usize {
+        MetaUpgrade::ALL.iter().position(|u| *u == self).unwrap()
+    }
+}
+
+/// Highest rank any meta track can reach.
+pub const META_MAX_RANK: u32 = 5;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Meta {
+    pub embers: u64,
+    pub ranks: [u32; 5],
+    pub runs: u64,
+    pub total_kills: u64,
+    pub best_time: f32,
+}
+
+impl Meta {
+    pub fn rank(&self, upgrade: MetaUpgrade) -> u32 {
+        self.ranks[upgrade.index()].min(META_MAX_RANK)
+    }
+    /// Ember cost of the next rank, or None when maxed. Curve:
+    /// 40 / 110 / 240 / 430 / 680, so one strong 10-minute run
+    /// (~500 embers) buys the first ranks and maxing all five tracks
+    /// (7,500 embers) takes roughly fifteen good runs.
+    pub fn cost(&self, upgrade: MetaUpgrade) -> Option<u64> {
+        let rank = self.rank(upgrade);
+        if rank >= META_MAX_RANK {
+            return None;
+        }
+        let r = rank as u64;
+        Some(40 * (r + 1) + 30 * r * r)
+    }
+    pub fn can_buy(&self, upgrade: MetaUpgrade) -> bool {
+        self.cost(upgrade).is_some_and(|c| self.embers >= c)
+    }
+    /// Buy one rank. All-or-nothing: false (and no change) when maxed
+    /// or short on embers.
+    pub fn buy(&mut self, upgrade: MetaUpgrade) -> bool {
+        let Some(cost) = self.cost(upgrade) else {
+            return false;
+        };
+        if self.embers < cost {
+            return false;
+        }
+        self.embers -= cost;
+        self.ranks[upgrade.index()] += 1;
+        true
+    }
+    /// Embers a finished run pays out: kills, level, boss kills and
+    /// survival minutes, scaled by Ember Greed. Deterministic in the
+    /// run summary, so the game-over screen can promise the number.
+    pub fn ember_payout(&self, sim: &Sim) -> u64 {
+        let base = sim.kills / 25
+            + sim.level as u64 * 2
+            + sim.boss_kills * 50
+            + (sim.time / 60.0) as u64 * 10;
+        let greed = 1.0 + 0.10 * self.rank(MetaUpgrade::Greed) as f64;
+        (base as f64 * greed).round() as u64
+    }
+    /// Bank a finished run: embers, lifetime stats, best time.
+    /// Returns the embers earned. Call once per run (client's job).
+    pub fn award_run(&mut self, sim: &Sim) -> u64 {
+        let earned = self.ember_payout(sim);
+        self.embers += earned;
+        self.runs += 1;
+        self.total_kills += sim.kills;
+        self.best_time = self.best_time.max(sim.time);
+        earned
+    }
+    /// Apply permanent ranks to a fresh sim's starting stats.
+    pub fn apply_to(&self, sim: &mut Sim) {
+        let hp = 10.0 * self.rank(MetaUpgrade::Vitality) as f32;
+        sim.max_hp += hp;
+        sim.hp += hp;
+        sim.speed *= 1.0 + 0.03 * self.rank(MetaUpgrade::Swiftness) as f32;
+        sim.magnet *= 1.0 + 0.15 * self.rank(MetaUpgrade::Magnetism) as f32;
+        sim.armor = (sim.armor + 0.02 * self.rank(MetaUpgrade::Warding) as f32).min(0.6);
+    }
+    /// Versioned plain-text save the client writes verbatim. Tolerant
+    /// parser: unknown keys and junk lines are ignored, ranks clamp to
+    /// META_MAX_RANK, so a hand-edited or future save never crashes.
+    pub fn to_save_string(&self) -> String {
+        format!(
+            "DUSKMETA1\nembers={}\nranks={},{},{},{},{}\nruns={}\ntotal_kills={}\nbest_time={:.1}\n",
+            self.embers,
+            self.ranks[0],
+            self.ranks[1],
+            self.ranks[2],
+            self.ranks[3],
+            self.ranks[4],
+            self.runs,
+            self.total_kills,
+            self.best_time
+        )
+    }
+    pub fn from_save_string(text: &str) -> Meta {
+        let mut meta = Meta::default();
+        for line in text.lines() {
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            match key.trim() {
+                "embers" => meta.embers = value.trim().parse().unwrap_or(0),
+                "runs" => meta.runs = value.trim().parse().unwrap_or(0),
+                "total_kills" => meta.total_kills = value.trim().parse().unwrap_or(0),
+                "best_time" => meta.best_time = value.trim().parse().unwrap_or(0.0),
+                "ranks" => {
+                    for (i, part) in value.split(',').take(5).enumerate() {
+                        meta.ranks[i] = part.trim().parse::<u32>().unwrap_or(0).min(META_MAX_RANK);
+                    }
+                }
+                _ => {}
+            }
+        }
+        meta
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1586,5 +1751,94 @@ mod tests {
     fn xp_curve_is_superlinear() {
         assert!(xp_for_level(20) > xp_for_level(10) * 2);
         assert!(xp_for_level(40) > xp_for_level(20) * 2);
+    }
+
+    #[test]
+    fn meta_cost_curve_and_buy_rules() {
+        let mut meta = Meta::default();
+        let costs: Vec<u64> = (0..META_MAX_RANK)
+            .map(|_| {
+                let c = meta.cost(MetaUpgrade::Vitality).unwrap();
+                meta.embers += c;
+                assert!(meta.buy(MetaUpgrade::Vitality));
+                c
+            })
+            .collect();
+        assert_eq!(costs, vec![40, 110, 240, 430, 680]);
+        assert_eq!(meta.rank(MetaUpgrade::Vitality), META_MAX_RANK);
+        assert_eq!(meta.cost(MetaUpgrade::Vitality), None);
+        meta.embers = 100_000;
+        assert!(!meta.buy(MetaUpgrade::Vitality), "maxed track refuses");
+        assert_eq!(meta.embers, 100_000, "refused buy spends nothing");
+        // Short on embers: no partial purchase.
+        let mut poor = Meta {
+            embers: 39,
+            ..Meta::default()
+        };
+        assert!(!poor.can_buy(MetaUpgrade::Greed));
+        assert!(!poor.buy(MetaUpgrade::Greed));
+        assert_eq!(poor.embers, 39);
+        assert_eq!(poor.rank(MetaUpgrade::Greed), 0);
+    }
+
+    #[test]
+    fn meta_payout_and_award() {
+        let mut sim = Sim::new(7);
+        sim.kills = 2500; // 100
+        sim.level = 10; // 20
+        sim.boss_kills = 2; // 100
+        sim.time = 600.0; // 100
+        let mut meta = Meta::default();
+        assert_eq!(meta.ember_payout(&sim), 320);
+        let earned = meta.award_run(&sim);
+        assert_eq!(earned, 320);
+        assert_eq!(meta.embers, 320);
+        assert_eq!(meta.runs, 1);
+        assert_eq!(meta.total_kills, 2500);
+        assert_eq!(meta.best_time, 600.0);
+        // Greed rank 5 pays +50%.
+        meta.ranks[MetaUpgrade::Greed.index()] = 5;
+        assert_eq!(meta.ember_payout(&sim), 480);
+        // A zero run pays zero, never negative.
+        assert_eq!(meta.ember_payout(&Sim::new(1)), 3); // level 1, greed-scaled
+    }
+
+    #[test]
+    fn meta_ranks_apply_to_fresh_sim() {
+        let fresh = Sim::new(3);
+        let plain = Sim::with_meta(3, &Meta::default());
+        assert_eq!(plain.max_hp, fresh.max_hp);
+        assert_eq!(plain.speed, fresh.speed);
+        assert_eq!(plain.armor, 0.0);
+        let meta = Meta {
+            ranks: [5, 5, 5, 5, 0],
+            ..Meta::default()
+        };
+        let sim = Sim::with_meta(3, &meta);
+        assert_eq!(sim.max_hp, 150.0);
+        assert_eq!(sim.hp, 150.0);
+        assert!((sim.speed - 215.0 * 1.15).abs() < 0.01);
+        assert!((sim.magnet - 115.0 * 1.75).abs() < 0.01);
+        assert!((sim.armor - 0.10).abs() < 0.001);
+    }
+
+    #[test]
+    fn meta_save_roundtrips_and_tolerates_junk() {
+        let meta = Meta {
+            embers: 1234,
+            ranks: [1, 2, 3, 4, 5],
+            runs: 9,
+            total_kills: 54321,
+            best_time: 612.5,
+        };
+        assert_eq!(Meta::from_save_string(&meta.to_save_string()), meta);
+        // Junk, unknown keys and out-of-range ranks never crash or leak.
+        let parsed = Meta::from_save_string(
+            "garbage\nembers=77\nranks=99,2,x\nfuture_key=1\nbest_time=nope\n",
+        );
+        assert_eq!(parsed.embers, 77);
+        assert_eq!(parsed.ranks, [META_MAX_RANK, 2, 0, 0, 0]);
+        assert_eq!(parsed.best_time, 0.0);
+        assert_eq!(Meta::from_save_string(""), Meta::default());
     }
 }
