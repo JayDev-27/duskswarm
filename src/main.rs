@@ -1,4 +1,4 @@
-use duskswarm::{EnemyKind, Event, Input, Meta, MetaUpgrade, Sim, Vec2};
+use duskswarm::{Character, EnemyKind, Event, Input, Meta, MetaUpgrade, Sim, Vec2};
 
 /// Meta-progression save file, next to wherever the game is launched.
 /// DUSKSWARM_SAVE overrides the path (tests, portable installs).
@@ -28,6 +28,9 @@ fn window_conf() -> Conf {
 async fn main() {
     let mut meta = load_meta();
     let mut sim = Sim::with_meta(20261216, &meta);
+    // Pre-run character select: 1-3 or click a card to start. The
+    // choice persists in the save; C on game over returns here.
+    let mut selecting = true;
     let mut awarded = false;
     let mut last_earned = 0u64;
     let mut particles: Vec<(Vec2, Vec2, f32, Color)> = Vec::new();
@@ -51,6 +54,34 @@ async fn main() {
             dir.y += 1.0;
         }
 
+        if selecting {
+            let mut picked = None;
+            for (i, key) in [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3]
+                .iter()
+                .enumerate()
+            {
+                if is_key_pressed(*key) {
+                    picked = Some(Character::ALL[i]);
+                }
+            }
+            if is_mouse_button_pressed(MouseButton::Left) {
+                let (mx, my) = mouse_position();
+                for i in 0..Character::ALL.len() {
+                    let x = screen_width() / 2.0 - 330.0 + i as f32 * 230.0;
+                    let y = screen_height() / 2.0 - 90.0;
+                    if mx > x && mx < x + 210.0 && my > y && my < y + 180.0 {
+                        picked = Some(Character::ALL[i]);
+                    }
+                }
+            }
+            if let Some(character) = picked {
+                meta.character = character;
+                store_meta(&meta);
+                sim = Sim::with_meta(20261216, &meta);
+                awarded = false;
+                selecting = false;
+            }
+        }
         // Bank the run's embers exactly once, then the game-over screen
         // is the meta shop: keys 1-5 buy permanent ranks, R runs again.
         if sim.game_over && !awarded {
@@ -77,6 +108,9 @@ async fn main() {
         if sim.game_over && is_key_pressed(KeyCode::R) {
             sim = Sim::with_meta(20261216 + sim.kills, &meta);
             awarded = false;
+        }
+        if sim.game_over && is_key_pressed(KeyCode::C) {
+            selecting = true;
         }
         if sim.boss_in() <= duskswarm::BOSS_WARNING_LEAD {
             let pulse = ((get_time() * 5.0).sin() * 0.5 + 0.5) as f32;
@@ -162,7 +196,9 @@ async fn main() {
             }
         }
 
-        sim.step(Input { dir }, dt);
+        if !selecting {
+            sim.step(Input { dir }, dt);
+        }
         for ev in sim.events.clone() {
             match ev {
                 Event::Damage { pos, amount, crit } => {
@@ -702,9 +738,75 @@ async fn main() {
                 );
             }
             draw_text(
-                "Press 1-5 to buy permanent ranks, R to run again",
+                "Press 1-5 to buy ranks, R to run again, C to change character",
                 screen_width() / 2.0 - 250.0,
                 screen_height() / 2.0 + 84.0 + 5.0 * 30.0 + 12.0,
+                24.0,
+                Color::from_rgba(203, 213, 225, 255),
+            );
+        }
+
+        if selecting {
+            draw_rectangle(
+                0.0,
+                0.0,
+                screen_width(),
+                screen_height(),
+                Color::from_rgba(8, 6, 18, 215),
+            );
+            draw_text(
+                "CHOOSE YOUR EMBER",
+                screen_width() / 2.0 - 170.0,
+                screen_height() / 2.0 - 130.0,
+                40.0,
+                WHITE,
+            );
+            for (i, character) in Character::ALL.iter().enumerate() {
+                let x = screen_width() / 2.0 - 330.0 + i as f32 * 230.0;
+                let y = screen_height() / 2.0 - 90.0;
+                let selected = *character == meta.character;
+                draw_rectangle(x, y, 210.0, 180.0, Color::from_rgba(38, 32, 66, 255));
+                draw_rectangle_lines(
+                    x,
+                    y,
+                    210.0,
+                    180.0,
+                    if selected { 4.0 } else { 2.0 },
+                    if selected {
+                        GOLD
+                    } else {
+                        Color::from_rgba(167, 139, 250, 255)
+                    },
+                );
+                draw_text(format!("[{}]", i + 1), x + 14.0, y + 34.0, 24.0, GOLD);
+                draw_text(character.name(), x + 14.0, y + 68.0, 24.0, WHITE);
+                draw_text(
+                    character.starting_weapon().name(),
+                    x + 14.0,
+                    y + 96.0,
+                    20.0,
+                    Color::from_rgba(94, 234, 212, 255),
+                );
+                let (hp, speed, magnet, armor) = character.base_stats();
+                draw_text(
+                    format!("HP {hp:.0}  Speed {speed:.0}"),
+                    x + 14.0,
+                    y + 122.0,
+                    18.0,
+                    Color::from_rgba(203, 213, 225, 255),
+                );
+                draw_text(
+                    format!("Magnet {magnet:.0}  Armor {:.0}%", armor * 100.0),
+                    x + 14.0,
+                    y + 144.0,
+                    18.0,
+                    Color::from_rgba(203, 213, 225, 255),
+                );
+            }
+            draw_text(
+                "Press 1-3 or click a card to start the run",
+                screen_width() / 2.0 - 220.0,
+                screen_height() / 2.0 + 130.0,
                 24.0,
                 Color::from_rgba(203, 213, 225, 255),
             );

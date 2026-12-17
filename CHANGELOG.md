@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.0 - 2026-12-16
+- Characters (closes #6): three selectable loadouts defined as data in
+  the sim core - Ember Ashling (100 HP, balanced, Ember Darts), Sable
+  Scout (85 HP, +15% speed, wide magnet, Orbit Blades), Cinder Bulwark
+  (140 HP, slower, 8% armor, Nova Pulse). Pre-run select screen (keys
+  1-3 or click), C on game over returns to it, choice persists in the
+  save (`character=` line; old saves and junk tokens default to
+  Ashling). Meta ranks stack on character base stats.
+- Default Ashling loadout is byte-identical to the v0.5.0 start, so
+  audit numbers are unchanged (seed 7: level 22, 7,604 kills, HP 9/125).
+- 27 sim tests (2 new: distinct loadouts + unchanged default, meta
+  stacking + save persistence/junk tolerance).
+
 ## 0.5.0 - 2026-12-16
 - Meta-progression between runs, in the deterministic sim core: every
   run banks embers (kills/25 + level x2 + boss kills x50 + survival

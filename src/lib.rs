@@ -195,6 +195,81 @@ impl WeaponKind {
     }
 }
 
+/// Playable characters: distinct starting weapon + stat tilt, chosen
+/// before a run and persisted in the save. Pure data applied at Sim
+/// construction, like Meta ranks, so the sim stays deterministic.
+/// Ashling is the original balanced loadout: a fresh save behaves
+/// exactly as v0.5.0, keeping audit/bench numbers comparable.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Character {
+    #[default]
+    Ashling,
+    SableScout,
+    CinderBulwark,
+}
+
+impl Character {
+    pub const ALL: [Character; 3] = [
+        Character::Ashling,
+        Character::SableScout,
+        Character::CinderBulwark,
+    ];
+    pub fn name(self) -> &'static str {
+        match self {
+            Character::Ashling => "Ember Ashling",
+            Character::SableScout => "Sable Scout",
+            Character::CinderBulwark => "Cinder Bulwark",
+        }
+    }
+    pub fn blurb(self) -> &'static str {
+        match self {
+            Character::Ashling => "Balanced. Starts with Ember Darts.",
+            Character::SableScout => "Fast and greedy for gems, fragile. Orbit Blades.",
+            Character::CinderBulwark => "Slow, armored, deep health pool. Nova Pulse.",
+        }
+    }
+    pub fn starting_weapon(self) -> WeaponKind {
+        match self {
+            Character::Ashling => WeaponKind::EmberDarts,
+            Character::SableScout => WeaponKind::OrbitBlades,
+            Character::CinderBulwark => WeaponKind::NovaPulse,
+        }
+    }
+    /// (max_hp, speed, magnet, armor) before Meta ranks apply.
+    pub fn base_stats(self) -> (f32, f32, f32, f32) {
+        match self {
+            Character::Ashling => (100.0, 215.0, 115.0, 0.0),
+            Character::SableScout => (85.0, 248.0, 150.0, 0.0),
+            Character::CinderBulwark => (140.0, 185.0, 95.0, 0.08),
+        }
+    }
+    /// Stable save-file token; unknown tokens parse back to Ashling.
+    pub fn save_token(self) -> &'static str {
+        match self {
+            Character::Ashling => "ashling",
+            Character::SableScout => "scout",
+            Character::CinderBulwark => "bulwark",
+        }
+    }
+    pub fn from_save_token(token: &str) -> Character {
+        match token.trim() {
+            "scout" => Character::SableScout,
+            "bulwark" => Character::CinderBulwark,
+            _ => Character::Ashling,
+        }
+    }
+    fn apply_to(self, sim: &mut Sim) {
+        let (hp, speed, magnet, armor) = self.base_stats();
+        sim.character = self;
+        sim.max_hp = hp;
+        sim.hp = hp;
+        sim.speed = speed;
+        sim.magnet = magnet;
+        sim.armor = armor;
+        sim.weapons = vec![Weapon::new(self.starting_weapon())];
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Weapon {
     pub kind: WeaponKind,
@@ -313,6 +388,7 @@ pub struct Input {
 }
 
 pub struct Sim {
+    pub character: Character,
     pub player: Vec2,
     pub hp: f32,
     pub max_hp: f32,
@@ -378,6 +454,7 @@ pub const BOSS_WARNING_LEAD: f32 = 10.0;
 impl Sim {
     pub fn new(seed: u64) -> Self {
         Self {
+            character: Character::Ashling,
             player: Vec2::ZERO,
             hp: 100.0,
             max_hp: 100.0,
@@ -414,9 +491,17 @@ impl Sim {
         }
     }
 
-    /// Fresh run with permanent meta-progression ranks applied.
+    /// Fresh run with permanent meta-progression ranks applied, using
+    /// the character persisted in the save.
     pub fn with_meta(seed: u64, meta: &Meta) -> Self {
+        Self::with_character(seed, meta, meta.character)
+    }
+
+    /// Fresh run for an explicit character: character base stats and
+    /// starting weapon first, then Meta ranks stack on top.
+    pub fn with_character(seed: u64, meta: &Meta, character: Character) -> Self {
         let mut sim = Self::new(seed);
+        character.apply_to(&mut sim);
         meta.apply_to(&mut sim);
         sim
     }
@@ -1213,6 +1298,7 @@ pub const META_MAX_RANK: u32 = 5;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Meta {
+    pub character: Character,
     pub embers: u64,
     pub ranks: [u32; 5],
     pub runs: u64,
@@ -1287,7 +1373,8 @@ impl Meta {
     /// META_MAX_RANK, so a hand-edited or future save never crashes.
     pub fn to_save_string(&self) -> String {
         format!(
-            "DUSKMETA1\nembers={}\nranks={},{},{},{},{}\nruns={}\ntotal_kills={}\nbest_time={:.1}\n",
+            "DUSKMETA1\ncharacter={}\nembers={}\nranks={},{},{},{},{}\nruns={}\ntotal_kills={}\nbest_time={:.1}\n",
+            self.character.save_token(),
             self.embers,
             self.ranks[0],
             self.ranks[1],
@@ -1306,6 +1393,7 @@ impl Meta {
                 continue;
             };
             match key.trim() {
+                "character" => meta.character = Character::from_save_token(value),
                 "embers" => meta.embers = value.trim().parse().unwrap_or(0),
                 "runs" => meta.runs = value.trim().parse().unwrap_or(0),
                 "total_kills" => meta.total_kills = value.trim().parse().unwrap_or(0),
@@ -1825,6 +1913,7 @@ mod tests {
     #[test]
     fn meta_save_roundtrips_and_tolerates_junk() {
         let meta = Meta {
+            character: Character::CinderBulwark,
             embers: 1234,
             ranks: [1, 2, 3, 4, 5],
             runs: 9,
@@ -1840,5 +1929,49 @@ mod tests {
         assert_eq!(parsed.ranks, [META_MAX_RANK, 2, 0, 0, 0]);
         assert_eq!(parsed.best_time, 0.0);
         assert_eq!(Meta::from_save_string(""), Meta::default());
+    }
+
+    #[test]
+    fn characters_have_distinct_loadouts_and_default_is_unchanged() {
+        let meta = Meta::default();
+        let ash = Sim::with_meta(7, &meta);
+        assert_eq!(ash.character, Character::Ashling);
+        assert_eq!(ash.weapons[0].kind, WeaponKind::EmberDarts);
+        assert_eq!(
+            (ash.max_hp, ash.speed, ash.magnet, ash.armor),
+            (100.0, 215.0, 115.0, 0.0)
+        );
+        let scout = Sim::with_character(7, &meta, Character::SableScout);
+        assert_eq!(scout.weapons[0].kind, WeaponKind::OrbitBlades);
+        assert!(scout.speed > ash.speed && scout.magnet > ash.magnet && scout.max_hp < ash.max_hp);
+        let bulwark = Sim::with_character(7, &meta, Character::CinderBulwark);
+        assert_eq!(bulwark.weapons[0].kind, WeaponKind::NovaPulse);
+        assert!(bulwark.max_hp > ash.max_hp && bulwark.speed < ash.speed && bulwark.armor > 0.0);
+        assert_eq!(bulwark.hp, bulwark.max_hp);
+    }
+
+    #[test]
+    fn meta_ranks_stack_on_character_and_choice_persists() {
+        let mut meta = Meta {
+            character: Character::SableScout,
+            ..Meta::default()
+        };
+        meta.ranks[MetaUpgrade::Vitality.index()] = 2;
+        meta.ranks[MetaUpgrade::Swiftness.index()] = 1;
+        let sim = Sim::with_meta(7, &meta);
+        assert_eq!(sim.character, Character::SableScout);
+        assert_eq!(sim.max_hp, 85.0 + 20.0);
+        assert!((sim.speed - 248.0 * 1.03).abs() < 0.01);
+        let parsed = Meta::from_save_string(&meta.to_save_string());
+        assert_eq!(parsed.character, Character::SableScout);
+        // Pre-v0.6 saves (no character line) and junk tokens default safely.
+        assert_eq!(
+            Meta::from_save_string("DUSKMETA1\nembers=5\n").character,
+            Character::Ashling
+        );
+        assert_eq!(
+            Meta::from_save_string("character=nope\n").character,
+            Character::Ashling
+        );
     }
 }

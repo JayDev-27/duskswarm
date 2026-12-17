@@ -34,13 +34,18 @@ past what the screen can show.
 cargo run --release
 ```
 
-WASD or arrow keys to move. On level-up, click a card or press 1/2/3.
-After death, embers from the run bank into permanent upgrades: press
-1-5 on the game-over screen to buy ranks, R to run again. Progress
-saves to `duskswarm-save.txt` (override with `DUSKSWARM_SAVE`).
+Pick a character first (press 1-3 or click a card), then WASD or arrow
+keys to move. On level-up, click a card or press 1/2/3. After death,
+embers from the run bank into permanent upgrades: press 1-5 on the
+game-over screen to buy ranks, R to run again, C to change character.
+Progress saves to `duskswarm-save.txt` (override with `DUSKSWARM_SAVE`).
 
 ## What's inside
 
+- **3 characters**: Ember Ashling (balanced, Ember Darts), Sable Scout
+  (fast, wide gem magnet, fragile, Orbit Blades), Cinder Bulwark (slow,
+  armored, deep health pool, Nova Pulse). Chosen on a pre-run screen
+  and persisted in the save; meta ranks stack on top.
 - **3 auto-weapons**: Ember Darts (nearest-target), Orbit Blades, Nova Pulse.
   Each levels up: more projectiles, pierce, bigger shockwaves.
 - **Weapon evolutions at level 5**: Ember Darts become Dart Storm (+2

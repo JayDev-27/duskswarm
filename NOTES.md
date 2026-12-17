@@ -1,6 +1,6 @@
 # Duskswarm notes
 
-Repo: https://github.com/aniketatgithub/duskswarm (v0.4.0, Dec 16 2026)
+Repo: https://github.com/aniketatgithub/duskswarm (v0.6.0, Dec 16 2026)
 Local: ~/workspace/games/duskswarm. Rust toolchain: ~/workspace/.cargo-dusk/bin/cargo
 (RUSTUP_HOME=~/workspace/.rustup-dusk CARGO_HOME=~/workspace/.cargo-dusk, CARGO_BUILD_JOBS=2)
 
@@ -24,3 +24,23 @@ Next queue (loop):
 7. Audio: procedural hits/pickups via macroquad audio.
 8. Starter issues for contributors; awesome-rust/gamedev listings.
 9. X dev GIF cadence: 100k-enemy bench clip is the launch hook.
+
+## v0.5.0 meta-progression (2026-12-16 evening)
+Ember currency: payout kills/25 + level*2 + boss*50 + minutes*10,
+greed-scaled. Five tracks x5 ranks (vitality/swiftness/magnetism/
+warding/greed), costs 40/110/240/430/680, max-all 7,500 embers.
+Meta in sim core (pure, save string DUSKMETA1 tolerant parse), client
+owns duskswarm-save.txt (DUSKSWARM_SAVE override), game-over shop
+keys 1-5. Fresh save = no modifiers; audit seed7 identical to v0.4
+(L22, 7604 kills, HP 9/125, payout 498 embers). 25 tests, CI green,
+release v0.5.0. New issue #6 characters. Open: #1 audio, #3 TOML,
+#4 pause, #5 fourth weapon, #6 characters.
+Next queue: characters (#6) or WASM/itch; fourth weapon (#5).
+
+## v0.6.0 characters (2026-12-16 night, closes #6)
+Ashling (default, unchanged audit seed7 L22/7604/HP9/125), Sable Scout
+85HP/248spd/150magnet Orbit, Cinder Bulwark 140HP/185spd/95magnet/8%
+armor Nova. Character data in core, pre-run select (1-3/click), C on
+game over reselects, persisted character= in save, meta stacks.
+27 tests, clippy/fmt clean. Open: #1 audio, #3 TOML, #4 pause,
+#5 fourth weapon. Next queue: fourth weapon (#5) or pause (#4)/WASM.
