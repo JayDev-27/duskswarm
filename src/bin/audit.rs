@@ -1,7 +1,9 @@
 //! Headless balance audit: a kiting bot plays full runs and reports the
 //! survivability / progression curve minute by minute.
-//! Run: cargo run --release --bin audit [minutes] [seed]
-use duskswarm::{Input, Sim, Upgrade, Vec2, WeaponKind};
+//! Run: cargo run --release --bin audit [minutes] [seed] [--character ashling|scout|bulwark]
+//! The flag may appear anywhere; positional minutes/seed keep their
+//! old meaning, and the default (ashling) run is unchanged.
+use duskswarm::{Character, Input, Meta, Sim, Upgrade, Vec2, WeaponKind};
 
 fn bot_dir(sim: &Sim) -> Vec2 {
     // Flee the weighted local enemy centroid, drift toward nearby gems.
@@ -62,20 +64,76 @@ fn pick(sim: &Sim) -> Upgrade {
     *sim.pending_choices.iter().min_by_key(|u| rank(u)).unwrap()
 }
 
+fn parse_args(args: &[String]) -> Result<(f32, u64, Character), String> {
+    let mut positional: Vec<&str> = Vec::new();
+    let mut character = Character::Ashling;
+    let mut i = 0;
+    while i < args.len() {
+        let arg = &args[i];
+        if arg == "--character" {
+            let value = args
+                .get(i + 1)
+                .ok_or("--character needs a value: ashling|scout|bulwark")?;
+            character = parse_character(value)?;
+            i += 2;
+        } else if let Some(value) = arg.strip_prefix("--character=") {
+            character = parse_character(value)?;
+            i += 1;
+        } else if arg.starts_with("--") {
+            return Err(format!("unknown flag {arg}"));
+        } else {
+            positional.push(arg);
+            i += 1;
+        }
+    }
+    let minutes = match positional.first() {
+        Some(v) => v.parse().map_err(|_| format!("bad minutes {v}"))?,
+        None => 10.0,
+    };
+    let seed = match positional.get(1) {
+        Some(v) => v.parse().map_err(|_| format!("bad seed {v}"))?,
+        None => 7,
+    };
+    if positional.len() > 2 {
+        return Err("too many positional arguments".into());
+    }
+    Ok((minutes, seed, character))
+}
+
+fn parse_character(value: &str) -> Result<Character, String> {
+    // Strict, unlike save-file parsing: a typo must not silently
+    // audit the wrong character and pollute balance numbers.
+    match value {
+        "ashling" => Ok(Character::Ashling),
+        "scout" => Ok(Character::SableScout),
+        "bulwark" => Ok(Character::CinderBulwark),
+        other => Err(format!(
+            "unknown character {other}: expected ashling|scout|bulwark"
+        )),
+    }
+}
+
 fn main() {
-    let minutes: f32 = std::env::args()
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(10.0);
-    let seed: u64 = std::env::args()
-        .nth(2)
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(7);
-    let mut sim = Sim::new(seed);
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let (minutes, seed, character) = match parse_args(&args) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("audit: {e}");
+            eprintln!("usage: audit [minutes] [seed] [--character ashling|scout|bulwark]");
+            std::process::exit(2);
+        }
+    };
+    // Fresh meta (no ranks), so characters are compared on base stats.
+    // Ashling on a fresh meta is identical to Sim::new(seed).
+    let mut sim = Sim::with_character(seed, &Meta::default(), character);
     let mut first_level_at: Option<f32> = None;
     let mut next_report = 60.0f32;
     let mut peak_enemies = 0usize;
-    println!("audit seed={seed} bot=kiting greedy-draft");
+    println!(
+        "audit seed={seed} character={} ({}) bot=kiting greedy-draft",
+        character.save_token(),
+        character.name()
+    );
     println!(
         "{:>6} {:>6} {:>7} {:>8} {:>7} {:>6} {:>5}",
         "t(s)", "level", "kills", "enemies", "hp", "gems", "wep"
@@ -131,4 +189,42 @@ fn main() {
         sim.chests_opened
     );
     let _ = WeaponKind::EmberDarts;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn defaults_are_ashling_ten_minutes_seed_seven() {
+        assert_eq!(parse_args(&[]).unwrap(), (10.0, 7, Character::Ashling));
+        assert_eq!(
+            parse_args(&args(&["10", "42"])).unwrap(),
+            (10.0, 42, Character::Ashling)
+        );
+    }
+
+    #[test]
+    fn character_flag_works_anywhere_and_with_equals() {
+        assert_eq!(
+            parse_args(&args(&["--character", "scout", "10", "42"])).unwrap(),
+            (10.0, 42, Character::SableScout)
+        );
+        assert_eq!(
+            parse_args(&args(&["10", "7", "--character=bulwark"])).unwrap(),
+            (10.0, 7, Character::CinderBulwark)
+        );
+    }
+
+    #[test]
+    fn bad_character_or_flag_is_an_error_not_a_fallback() {
+        assert!(parse_args(&args(&["--character", "scot"])).is_err());
+        assert!(parse_args(&args(&["--character"])).is_err());
+        assert!(parse_args(&args(&["--fast"])).is_err());
+        assert!(parse_args(&args(&["10", "7", "extra"])).is_err());
+    }
 }

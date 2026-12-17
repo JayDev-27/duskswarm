@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.9.0 - 2026-12-17
+- Per-character balance audit (closes #7): `audit --character
+  ashling|scout|bulwark` (also `--character=<name>`, any position;
+  positional minutes/seed unchanged). Unknown characters and flags
+  exit 2 instead of silently auditing Ashling. Runs use a fresh meta
+  (no ranks) so characters compare on base stats, and the header
+  prints the character. Default Ashling output is unchanged from
+  v0.7.0/v0.8.0 (seed 7 died 583s at level 25, 6,545 kills; seed 42
+  level 26, 6,730 kills, HP 29/100).
+- First Scout/Bulwark measurements (bot, 10 min, QA.md): Scout died
+  400s on seed 7 (level 23, 2,785 kills) and survived seed 42 at
+  HP 6/135 (level 29, 5,881 kills); Bulwark died 505s on seed 7
+  (level 21, 6,380 kills) and survived seed 42 at HP 16/165
+  (level 25, 7,281 kills). Both reach level 2 far later than
+  Ashling (38-48s vs 15s): their starting weapons clear the opening
+  trickle slowly for this bot. Recorded as a finding, not yet tuned.
+- 32 tests (3 new audit argument-parsing tests; 29 sim tests
+  unchanged).
+
 ## 0.8.0 - 2026-12-17
 - Pause menu and run summary (closes #4): Esc or P during a live run
   freezes the sim (client state only, deterministic core untouched)

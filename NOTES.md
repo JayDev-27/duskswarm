@@ -1,6 +1,6 @@
 # Duskswarm notes
 
-Repo: https://github.com/aniketatgithub/duskswarm (v0.8.0, Dec 17 2026)
+Repo: https://github.com/aniketatgithub/duskswarm (v0.9.0, Dec 17 2026)
 Local: ~/workspace/games/duskswarm. Rust toolchain: ~/workspace/.cargo-dusk/bin/cargo
 (RUSTUP_HOME=~/workspace/.rustup-dusk CARGO_HOME=~/workspace/.cargo-dusk, CARGO_BUILD_JOBS=2)
 
@@ -64,3 +64,12 @@ select/draft/game-over, reset on new run. Game-over summary adds boss
 kills, chests opened, final weapons. Core untouched, 29 tests.
 Open: #1 audio, #3 TOML, #7 audit --character, #8 arc in GIF.
 Next: WASM/itch or audio (#1).
+
+## v0.9.0 per-character audit (2026-12-17, closes #7)
+audit --character ashling|scout|bulwark (strict parse, exit 2 on
+typos, fresh meta). Default Ashling identical to v0.7 numbers.
+Scout seed7 died 400s L23/2785, seed42 survived HP6/135 L29/5881;
+Bulwark seed7 died 505s L21/6380, seed42 HP16/165 L25/7281.
+Finding: Scout/Bulwark first level 38-48s vs Ashling 15s (starting
+weapon early clear); not tuned yet, may be bot artifact. 32 tests.
+Open: #1 audio, #3 TOML, #8 arc in GIF. Next: WASM/itch or audio.

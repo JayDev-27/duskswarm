@@ -43,3 +43,27 @@ Readable silhouettes and feedback now; still shape-art, not sprite art.
 Gaps: walk/attack animation, background props/biomes, card icons,
 damage numbers absent from GIF renderer, brute-heavy demo framing,
 no audio, no boss/chest/evolutions yet (queue in NOTES.md).
+
+## Per-character audit — 2026-12-17 (v0.9.0, closes #7)
+
+Method: `audit 10 <seed> --character <name>`, fresh meta (no ranks),
+kiting bot + greedy draft. Default Ashling matches v0.7.0 exactly,
+which is the regression check.
+
+| Character | Seed | End | Level | Kills | HP | First level | Boss kills | Chests |
+|---|---|---|---|---|---|---|---|---|
+| Ashling | 7 | died 583s | 25 | 6,545 | 0/125 | 15.3s | 1 | 1 |
+| Ashling | 42 | survived 600s | 26 | 6,730 | 29/100 | 15.8s | 1 | 1 |
+| Scout | 7 | died 400s | 23 | 2,785 | 0/85 | 48.1s | 1 | 0 |
+| Scout | 42 | survived 600s | 29 | 5,881 | 6/135 | 44.5s | 1 | 0 |
+| Bulwark | 7 | died 505s | 21 | 6,380 | 0/140 | 38.5s | 1 | 1 |
+| Bulwark | 42 | survived 600s | 25 | 7,281 | 16/165 | 48.3s | 1 | 4 |
+
+Honest read: nobody is strictly better. Scout is the most fragile
+(earliest death, thinnest survival) but levels highest on seed 42;
+Bulwark kills most on seed 42 and still dies on seed 7. The clear
+signal is the opening: Scout/Bulwark take 38-48s to first level vs
+Ashling's 15s, so Orbit Blades/Nova Pulse clear the early trickle
+slowly for a kiting bot. That may partly be bot behaviour (it flees
+the centroid, which Orbit Blades punish), so no stat change yet;
+a human-feel check or an early-damage tweak is the next experiment.

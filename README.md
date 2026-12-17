@@ -77,7 +77,8 @@ Progress saves to `duskswarm-save.txt` (override with `DUSKSWARM_SAVE`).
 - **Level-up draft**: 3 choices, weapons cap at level 8, every owed
   choice from a multi-level gem haul is served.
 - **Balance-audited**: a headless kiting bot plays full runs
-  (`cargo run --release --bin audit`); see QA.md for measured curves.
+  (`cargo run --release --bin audit -- 10 7 --character scout`);
+  see QA.md for measured per-character curves.
 - **Deterministic sim core** (`src/lib.rs`, zero dependencies): the client,
   the benchmark, and the headless GIF renderer all drive the same code, so
   tests and benchmarks exercise the real game.
