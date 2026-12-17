@@ -1,6 +1,6 @@
 # Duskswarm notes
 
-Repo: https://github.com/aniketatgithub/duskswarm (v0.7.0, Dec 17 2026)
+Repo: https://github.com/aniketatgithub/duskswarm (v0.8.0, Dec 17 2026)
 Local: ~/workspace/games/duskswarm. Rust toolchain: ~/workspace/.cargo-dusk/bin/cargo
 (RUSTUP_HOME=~/workspace/.rustup-dusk CARGO_HOME=~/workspace/.cargo-dusk, CARGO_BUILD_JOBS=2)
 
@@ -55,3 +55,12 @@ seed42 L24/6005/HP62 -> L26/6730/HP29; boss killed both both.
 Draft dilution makes bot more fragile; dmg38 trial was worse on
 seed7 (died 427s), kept 30. 29 tests. Open: #1 audio, #3 TOML,
 #4 pause, #7 audit --character. Next: pause (#4) or WASM/itch.
+
+## v0.8.0 pause + run summary (2026-12-17, closes #4)
+Esc/P client-only pause: sim not stepped, dt zeroed for particles/
+numbers/arcs/banner, overlay with time/level/kills/boss kills/loadout
++ controls hint, no resume time jump (dt cap unchanged). Ignored on
+select/draft/game-over, reset on new run. Game-over summary adds boss
+kills, chests opened, final weapons. Core untouched, 29 tests.
+Open: #1 audio, #3 TOML, #7 audit --character, #8 arc in GIF.
+Next: WASM/itch or audio (#1).

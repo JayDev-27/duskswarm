@@ -35,7 +35,8 @@ cargo run --release
 ```
 
 Pick a character first (press 1-3 or click a card), then WASD or arrow
-keys to move. On level-up, click a card or press 1/2/3. After death,
+keys to move. Esc or P pauses the run (overlay shows your loadout and
+run stats; resuming does not jump time). On level-up, click a card or press 1/2/3. After death,
 embers from the run bank into permanent upgrades: press 1-5 on the
 game-over screen to buy ranks, R to run again, C to change character.
 Progress saves to `duskswarm-save.txt` (override with `DUSKSWARM_SAVE`).
@@ -70,6 +71,9 @@ Progress saves to `duskswarm-save.txt` (override with `DUSKSWARM_SAVE`).
   once.
 - **Scaling spawner**: a trickle at duskfall to a capped flood, enemy
   separation steering, far-enemy recycling, health scaling to match.
+- **Pause + run summary**: Esc/P freezes the run with a loadout/stats
+  overlay; the game-over screen summarises time, level, kills, boss
+  kills, chests opened and final weapons with levels.
 - **Level-up draft**: 3 choices, weapons cap at level 8, every owed
   choice from a multi-level gem haul is served.
 - **Balance-audited**: a headless kiting bot plays full runs

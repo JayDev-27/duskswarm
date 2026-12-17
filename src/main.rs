@@ -39,6 +39,7 @@ async fn main() {
     let mut shake = 0.0f32;
     let mut hurt_flash = 0.0f32;
     let mut evolved_banner: Option<(String, f32)> = None;
+    let mut paused = false;
     loop {
         let dt = get_frame_time().min(1.0 / 30.0);
         let mut dir = Vec2::ZERO;
@@ -54,6 +55,17 @@ async fn main() {
         if is_key_down(KeyCode::S) || is_key_down(KeyCode::Down) {
             dir.y += 1.0;
         }
+
+        // Esc/P pauses a live run. The sim is simply not stepped while
+        // paused and frame dt stays capped, so resuming never jumps.
+        if !selecting
+            && !sim.game_over
+            && sim.pending_choices.is_empty()
+            && (is_key_pressed(KeyCode::Escape) || is_key_pressed(KeyCode::P))
+        {
+            paused = !paused;
+        }
+        let dt = if paused { 0.0 } else { dt };
 
         if selecting {
             let mut picked = None;
@@ -80,6 +92,7 @@ async fn main() {
                 store_meta(&meta);
                 sim = Sim::with_meta(20261216, &meta);
                 awarded = false;
+                paused = false;
                 selecting = false;
             }
         }
@@ -109,8 +122,10 @@ async fn main() {
         if sim.game_over && is_key_pressed(KeyCode::R) {
             sim = Sim::with_meta(20261216 + sim.kills, &meta);
             awarded = false;
+            paused = false;
         }
         if sim.game_over && is_key_pressed(KeyCode::C) {
+            paused = false;
             selecting = true;
         }
         if sim.boss_in() <= duskswarm::BOSS_WARNING_LEAD {
@@ -197,7 +212,7 @@ async fn main() {
             }
         }
 
-        if !selecting {
+        if !selecting && !paused {
             sim.step(Input { dir }, dt);
         }
         for ev in sim.events.clone() {
@@ -649,6 +664,13 @@ async fn main() {
             8.0,
             Color::from_rgba(94, 234, 212, 255),
         );
+        draw_text(
+            "Esc/P pause",
+            screen_width() - 130.0,
+            30.0,
+            20.0,
+            Color::from_rgba(148, 163, 184, 255),
+        );
         // HP bar
         draw_rectangle(16.0, 44.0, 220.0, 14.0, Color::from_rgba(60, 20, 30, 255));
         draw_rectangle(
@@ -727,7 +749,7 @@ async fn main() {
             draw_text(
                 "THE SWARM TAKES YOU",
                 screen_width() / 2.0 - 210.0,
-                screen_height() / 2.0 - 40.0,
+                screen_height() / 2.0 - 118.0,
                 52.0,
                 Color::from_rgba(244, 63, 94, 255),
             );
@@ -737,9 +759,35 @@ async fn main() {
                     sim.level, sim.kills
                 ),
                 screen_width() / 2.0 - 190.0,
-                screen_height() / 2.0 + 10.0,
+                screen_height() / 2.0 - 66.0,
                 28.0,
                 WHITE,
+            );
+            draw_text(
+                format!(
+                    "Boss kills {}   Chests opened {}",
+                    sim.boss_kills, sim.chests_opened
+                ),
+                screen_width() / 2.0 - 190.0,
+                screen_height() / 2.0 - 34.0,
+                24.0,
+                Color::from_rgba(203, 213, 225, 255),
+            );
+            let loadout: Vec<String> = sim
+                .weapons
+                .iter()
+                .map(|w| format!("{} Lv{}", w.display_name(), w.level))
+                .collect();
+            draw_text(
+                if loadout.is_empty() {
+                    "Weapons: none".to_string()
+                } else {
+                    format!("Weapons: {}", loadout.join("  -  "))
+                },
+                screen_width() / 2.0 - 290.0,
+                screen_height() / 2.0 - 4.0,
+                22.0,
+                GOLD,
             );
             draw_text(
                 format!(
@@ -747,12 +795,12 @@ async fn main() {
                     meta.embers, meta.runs
                 ),
                 screen_width() / 2.0 - 210.0,
-                screen_height() / 2.0 + 44.0,
+                screen_height() / 2.0 + 28.0,
                 24.0,
                 Color::from_rgba(251, 191, 36, 255),
             );
             for (i, upgrade) in MetaUpgrade::ALL.iter().enumerate() {
-                let y = screen_height() / 2.0 + 84.0 + i as f32 * 30.0;
+                let y = screen_height() / 2.0 + 68.0 + i as f32 * 30.0;
                 let rank = meta.rank(*upgrade);
                 let pips: String = (0..duskswarm::META_MAX_RANK)
                     .map(|r| if r < rank { '#' } else { '-' })
@@ -784,9 +832,56 @@ async fn main() {
             draw_text(
                 "Press 1-5 to buy ranks, R to run again, C to change character",
                 screen_width() / 2.0 - 250.0,
-                screen_height() / 2.0 + 84.0 + 5.0 * 30.0 + 12.0,
+                screen_height() / 2.0 + 68.0 + 5.0 * 30.0 + 12.0,
                 24.0,
                 Color::from_rgba(203, 213, 225, 255),
+            );
+        }
+
+        if paused && !selecting && !sim.game_over {
+            draw_rectangle(
+                0.0,
+                0.0,
+                screen_width(),
+                screen_height(),
+                Color::from_rgba(8, 6, 18, 190),
+            );
+            draw_text(
+                "PAUSED",
+                screen_width() / 2.0 - 92.0,
+                screen_height() / 2.0 - 70.0,
+                56.0,
+                WHITE,
+            );
+            draw_text(
+                format!(
+                    "Survived {mins:02}:{secs:02}   Level {}   Kills {}   Boss kills {}",
+                    sim.level, sim.kills, sim.boss_kills
+                ),
+                screen_width() / 2.0 - 250.0,
+                screen_height() / 2.0 - 24.0,
+                26.0,
+                Color::from_rgba(203, 213, 225, 255),
+            );
+            for (i, w) in sim.weapons.iter().enumerate() {
+                draw_text(
+                    format!("{} Lv{}", w.display_name(), w.level),
+                    screen_width() / 2.0 - 110.0,
+                    screen_height() / 2.0 + 14.0 + i as f32 * 28.0,
+                    24.0,
+                    if w.evolved() {
+                        GOLD
+                    } else {
+                        Color::from_rgba(203, 213, 225, 255)
+                    },
+                );
+            }
+            draw_text(
+                "Esc or P to resume - WASD/arrows move - 1/2/3 pick on level-up",
+                screen_width() / 2.0 - 300.0,
+                screen_height() / 2.0 + 150.0,
+                24.0,
+                Color::from_rgba(148, 163, 184, 255),
             );
         }
 

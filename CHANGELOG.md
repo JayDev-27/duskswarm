@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.8.0 - 2026-12-17
+- Pause menu and run summary (closes #4): Esc or P during a live run
+  freezes the sim (client state only, deterministic core untouched)
+  and shows a PAUSED overlay with survival time, level, kills, boss
+  kills, current weapons with levels (evolved names in gold) and a
+  controls hint. Frame dt stays capped and the sim is not stepped
+  while paused, so resuming never jumps time; particles, damage
+  numbers, arcs and banners freeze too. Pause is ignored on the
+  character-select, level-up draft and game-over screens, and resets
+  on a new run.
+- Game-over screen now shows the full run summary: time survived,
+  level, kills, boss kills, chests opened, and final weapons with
+  levels, above the ember shop.
+- Sim tests unchanged at 29 (no core changes).
+
 ## 0.7.0 - 2026-12-17
 - Fourth weapon (closes #5): Grave Arc, chain lightning in the sim
   core. Strikes the nearest foe within 460px, then leaps to the
