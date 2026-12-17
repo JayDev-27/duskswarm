@@ -44,9 +44,12 @@ Progress saves to `duskswarm-save.txt` (override with `DUSKSWARM_SAVE`).
 ## What's inside
 
 - **3 characters**: Ember Ashling (balanced, Ember Darts), Sable Scout
-  (fast, wide gem magnet, fragile, Orbit Blades), Cinder Bulwark (slow,
-  armored, deep health pool, Nova Pulse). Chosen on a pre-run screen
-  and persisted in the save; meta ranks stack on top.
+  (fast, wide gem magnet, fragile, attuned Orbit Blades on a wide ring),
+  Cinder Bulwark (slow, armored, deep health pool, attuned Nova Pulse
+  that holds its charge for a foe in range). Attunement is an early
+  reach boost that converges to the standard weapon as it levels.
+  Chosen on a pre-run screen and persisted in the save; meta ranks
+  stack on top.
 - **4 auto-weapons**: Ember Darts (nearest-target), Orbit Blades, Nova Pulse,
   and Grave Arc, lightning that strikes the nearest foe then leaps to
   nearby foes with falling damage. Each levels up: more projectiles,

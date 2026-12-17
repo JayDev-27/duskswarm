@@ -1,6 +1,6 @@
 # Duskswarm notes
 
-Repo: https://github.com/aniketatgithub/duskswarm (v0.9.0, Dec 17 2026)
+Repo: https://github.com/aniketatgithub/duskswarm (v0.10.0, Dec 17 2026)
 Local: ~/workspace/games/duskswarm. Rust toolchain: ~/workspace/.cargo-dusk/bin/cargo
 (RUSTUP_HOME=~/workspace/.rustup-dusk CARGO_HOME=~/workspace/.cargo-dusk, CARGO_BUILD_JOBS=2)
 
@@ -72,4 +72,17 @@ Scout seed7 died 400s L23/2785, seed42 survived HP6/135 L29/5881;
 Bulwark seed7 died 505s L21/6380, seed42 HP16/165 L25/7281.
 Finding: Scout/Bulwark first level 38-48s vs Ashling 15s (starting
 weapon early clear); not tuned yet, may be bot artifact. 32 tests.
+Open: #1 audio, #3 TOML, #8 arc in GIF. Next: WASM/itch or audio.
+
+## v0.10.0 attuned starting weapons (2026-12-17, closes #9)
+Diagnosis: Orbit/Nova damage already one-shots early Husks; reach
+was the opening bottleneck (darts kill at 560px + hold fire, blades
+hit ~134px from a fleeing bot, nova pulsed empty ground every
+2.22s). Fix: Scout Orbit ring 128 from L1 (evolution adds blades
+only); Bulwark Nova radius 194 + period 1.86 + hold-charge until
+foe in range, all converging at weapon L3. Drafted weapons and
+Ashling untouched (audit identical). First level: Scout 48.1->30.1
+/ 44.5->21.2, Bulwark 38.5->24.2 / 48.3->35.7; neither worse on
+seeds 7/42 full runs; seed 99 full runs regress on draft luck
+(QA.md). Rejected variants recorded in QA.md. 34 tests.
 Open: #1 audio, #3 TOML, #8 arc in GIF. Next: WASM/itch or audio.

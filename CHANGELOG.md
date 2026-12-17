@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.10.0 - 2026-12-17
+- Scout/Bulwark opening fix (closes #9): attuned starting weapons.
+  Diagnosis from the v0.9.0 audit: Orbit Blades and Nova Pulse
+  already one-shot early Husks, so damage was not the bottleneck;
+  reach was. Darts kill at 560px and hold fire for a target, while
+  blades only hit near a fleeing player and the nova pulsed empty
+  ground on a fixed timer. Scout's Orbit Blades now start on the
+  128px Blade Ring radius (evolution still adds +3 blades, no
+  extra reach). Bulwark's Nova Pulse starts at the level-2 radius
+  (194px) with the level-3 period (1.86s) and holds its charge
+  until a foe is inside the shockwave; radius, period and hold
+  converge to the standard weapon at level 3. Drafted weapons and
+  Ashling are untouched, so late game is unchanged.
+- Audit bot, 10 minutes, before -> after (QA.md): first level
+  Scout 48.1s -> 30.1s (seed 7) and 44.5s -> 21.2s (seed 42),
+  Bulwark 38.5s -> 24.2s and 48.3s -> 35.7s; Ashling identical
+  (15.3s/15.8s, same end state). Neither Scout nor Bulwark is
+  worse on seeds 7/42 by survival, level or kills (Bulwark now
+  survives seed 7; Scout seed 42 ends HP 101 vs 6). Seed 99 full
+  runs regress despite faster openings (draft/chest luck
+  reshuffled by earlier drafts); recorded in QA.md, not tuned
+  against.
+- 34 tests (2 new: attuned reach/convergence and drafted weapons
+  unattuned, attuned nova hold-charge vs drafted metronome).
+
 ## 0.9.0 - 2026-12-17
 - Per-character balance audit (closes #7): `audit --character
   ashling|scout|bulwark` (also `--character=<name>`, any position;

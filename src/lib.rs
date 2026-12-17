@@ -229,8 +229,8 @@ impl Character {
     pub fn blurb(self) -> &'static str {
         match self {
             Character::Ashling => "Balanced. Starts with Ember Darts.",
-            Character::SableScout => "Fast and greedy for gems, fragile. Orbit Blades.",
-            Character::CinderBulwark => "Slow, armored, deep health pool. Nova Pulse.",
+            Character::SableScout => "Fast and greedy for gems, fragile. Attuned Orbit Blades.",
+            Character::CinderBulwark => "Slow, armored, deep health pool. Attuned Nova Pulse.",
         }
     }
     pub fn starting_weapon(self) -> WeaponKind {
@@ -271,7 +271,16 @@ impl Character {
         sim.speed = speed;
         sim.magnet = magnet;
         sim.armor = armor;
-        sim.weapons = vec![Weapon::new(self.starting_weapon())];
+        let mut weapon = Weapon::new(self.starting_weapon());
+        // Scout/Bulwark start with proximity weapons whose reach is
+        // the opening bottleneck (audit v0.9.0: first level at
+        // 38-48s vs Ashling's 15s, while their damage already
+        // one-shots early Husks). Their starting weapon is attuned:
+        // wider reach early, converging to the standard weapon as it
+        // levels, so late game is unchanged. Ashling's ranged darts
+        // need no help and stay byte-identical.
+        weapon.attuned = self != Character::Ashling;
+        sim.weapons = vec![weapon];
     }
 }
 
@@ -280,7 +289,24 @@ pub struct Weapon {
     pub kind: WeaponKind,
     pub level: u32,
     pub cooldown: f32,
+    /// Attuned starting weapon (Scout/Bulwark only): wider early
+    /// reach that the standard weapon catches up to as it levels.
+    /// See Character::apply_to. Drafted weapons are never attuned.
+    pub attuned: bool,
 }
+
+/// Attuned Orbit Blades ring radius floor: the Blade Ring radius
+/// from level 1, so evolution adds blades but no extra reach.
+pub const ATTUNED_ORBIT_RING: f32 = 128.0;
+/// Attuned Nova Pulse radius floor: the level-2 radius from
+/// level 1. While attunement is active (weapon level below 3)
+/// the pulse also holds its charge until a foe is inside the
+/// shockwave, like Ember Darts and Grave Arc hold for a target,
+/// instead of pulsing empty ground on a fixed timer.
+pub const ATTUNED_NOVA_RADIUS: f32 = 194.0;
+/// Attuned Nova Pulse period cap: the level-3 period from
+/// level 1, converging with the standard weapon at level 3.
+pub const ATTUNED_NOVA_PERIOD: f32 = 1.86;
 
 impl Weapon {
     fn new(kind: WeaponKind) -> Self {
@@ -288,6 +314,16 @@ impl Weapon {
             kind,
             level: 1,
             cooldown: 0.3,
+            attuned: false,
+        }
+    }
+    /// Nova Pulse shockwave radius at this level.
+    pub fn nova_radius(&self) -> f32 {
+        let radius = 150.0 + 22.0 * self.level as f32;
+        if self.attuned {
+            radius.max(ATTUNED_NOVA_RADIUS)
+        } else {
+            radius
         }
     }
     fn damage(&self) -> f32 {
@@ -315,7 +351,14 @@ impl Weapon {
         match self.kind {
             WeaponKind::EmberDarts => (0.62 - 0.05 * self.level as f32).max(0.18),
             WeaponKind::OrbitBlades => 0.30,
-            WeaponKind::NovaPulse => (2.4 - 0.18 * self.level as f32).max(0.9),
+            WeaponKind::NovaPulse => {
+                let period = (2.4 - 0.18 * self.level as f32).max(0.9);
+                if self.attuned && self.level < 3 {
+                    period.min(ATTUNED_NOVA_PERIOD)
+                } else {
+                    period
+                }
+            }
             WeaponKind::GraveArc => (1.7 - 0.09 * self.level as f32).max(0.85),
         }
     }
@@ -713,6 +756,7 @@ impl Sim {
             .find(|w| w.kind == WeaponKind::OrbitBlades)
         {
             Some(w) if w.evolved() => (2 + w.level + 3, 128.0),
+            Some(w) if w.attuned => (2 + w.level, ATTUNED_ORBIT_RING),
             Some(w) => (2 + w.level, 92.0),
             None => (0, 92.0),
         }
@@ -782,6 +826,18 @@ impl Sim {
         let mut arcs: Vec<(f32, u32, bool)> = Vec::new(); // (damage, jumps, evolved)
         let dart_target = self.nearest_enemy(self.player, 560.0);
         let arc_target = self.nearest_enemy(self.player, ARC_RANGE).is_some();
+        // Only an attuned nova needs the nearest-foe distance, and
+        // only drafted weapons exist in the bench, so gate the scan.
+        let nearest_foe_dist = if self
+            .weapons
+            .iter()
+            .any(|w| w.attuned && w.kind == WeaponKind::NovaPulse)
+        {
+            self.nearest_enemy(self.player, 400.0)
+                .map(|p| (p - self.player).len())
+        } else {
+            None
+        };
         for w in &mut self.weapons {
             w.cooldown -= dt;
             if w.cooldown > 0.0 {
@@ -828,15 +884,26 @@ impl Sim {
                     }
                 }
                 WeaponKind::NovaPulse => {
-                    w.cooldown = w.period();
-                    let radius = 150.0 + 22.0 * w.level as f32;
-                    novas.push((w.damage(), radius, 46.0));
-                    if w.evolved() {
-                        self.pending_novas.push((
-                            NOVA_CHAIN_DELAY,
-                            w.damage() * NOVA_CHAIN_DAMAGE,
-                            radius * NOVA_CHAIN_RADIUS,
-                        ));
+                    let radius = w.nova_radius();
+                    // An attuned nova holds its charge until a foe is
+                    // inside the shockwave instead of pulsing empty
+                    // ground on a fixed timer; a drafted nova keeps
+                    // the original metronome behaviour.
+                    if w.attuned
+                        && w.level < 3
+                        && nearest_foe_dist.map(|d| d >= radius).unwrap_or(true)
+                    {
+                        w.cooldown = 0.08;
+                    } else {
+                        w.cooldown = w.period();
+                        novas.push((w.damage(), radius, 46.0));
+                        if w.evolved() {
+                            self.pending_novas.push((
+                                NOVA_CHAIN_DELAY,
+                                w.damage() * NOVA_CHAIN_DAMAGE,
+                                radius * NOVA_CHAIN_RADIUS,
+                            ));
+                        }
                     }
                 }
             }
@@ -2039,6 +2106,75 @@ mod tests {
         assert_eq!(bulwark.weapons[0].kind, WeaponKind::NovaPulse);
         assert!(bulwark.max_hp > ash.max_hp && bulwark.speed < ash.speed && bulwark.armor > 0.0);
         assert_eq!(bulwark.hp, bulwark.max_hp);
+    }
+
+    #[test]
+    fn attuned_starting_weapons_widen_early_reach_and_converge() {
+        let meta = Meta::default();
+        // Ashling and drafted weapons are never attuned.
+        let mut ash = Sim::with_character(7, &meta, Character::Ashling);
+        assert!(!ash.weapons[0].attuned);
+        ash.apply_upgrade(Upgrade::Weapon(WeaponKind::OrbitBlades));
+        ash.apply_upgrade(Upgrade::Weapon(WeaponKind::NovaPulse));
+        assert!(ash.weapons.iter().all(|w| !w.attuned));
+        assert_eq!(ash.orbit_blades(), (3, 92.0));
+        let drafted_nova = ash
+            .weapons
+            .iter()
+            .find(|w| w.kind == WeaponKind::NovaPulse)
+            .unwrap();
+        assert_eq!(drafted_nova.nova_radius(), 172.0);
+        assert!((drafted_nova.period() - 2.22).abs() < 0.01);
+
+        // Scout starts on the wide ring; evolution converges to the
+        // same blade count and radius as a drafted Blade Ring.
+        let mut scout = Sim::with_character(7, &meta, Character::SableScout);
+        assert!(scout.weapons[0].attuned);
+        assert_eq!(scout.orbit_blades(), (3, ATTUNED_ORBIT_RING));
+        scout.weapons[0].level = EVOLUTION_LEVEL;
+        assert_eq!(scout.orbit_blades(), (10, 128.0));
+
+        // Bulwark starts with the level-2 radius and level-3
+        // period; by level 3 both match the standard weapon.
+        let mut bulwark = Sim::with_character(7, &meta, Character::CinderBulwark);
+        assert!(bulwark.weapons[0].attuned);
+        assert_eq!(bulwark.weapons[0].nova_radius(), ATTUNED_NOVA_RADIUS);
+        assert!((bulwark.weapons[0].period() - ATTUNED_NOVA_PERIOD).abs() < 0.01);
+        bulwark.weapons[0].level = 2;
+        assert_eq!(bulwark.weapons[0].nova_radius(), ATTUNED_NOVA_RADIUS);
+        bulwark.weapons[0].level = 3;
+        assert_eq!(bulwark.weapons[0].nova_radius(), 216.0);
+        assert!((bulwark.weapons[0].period() - ATTUNED_NOVA_PERIOD).abs() < 0.01);
+    }
+
+    #[test]
+    fn attuned_nova_holds_charge_until_a_foe_is_in_range() {
+        let meta = Meta::default();
+        let mut sim = Sim::with_character(7, &meta, Character::CinderBulwark);
+        sim.weapons[0].cooldown = 0.0;
+        // No foes: the charge is held, not spent on empty ground.
+        sim.rebuild_grid();
+        sim.fire_weapons(1.0 / 60.0);
+        assert!(sim.weapons[0].cooldown <= 0.08);
+        assert_eq!(sim.nova_flash, 0.0);
+        // A foe at 185px is inside the attuned radius (194) but
+        // outside a drafted level-1 nova (172): the pulse lands.
+        sim.spawn_enemy(Vec2::new(185.0, 0.0), EnemyKind::Brute, 100.0, false);
+        let hp0 = sim.enemies[0].hp;
+        sim.weapons[0].cooldown = 0.0;
+        sim.rebuild_grid();
+        sim.fire_weapons(1.0 / 60.0);
+        assert!(sim.enemies[0].hp < hp0, "attuned nova did not reach 185px");
+        assert!((sim.weapons[0].cooldown - ATTUNED_NOVA_PERIOD).abs() < 0.01);
+        // A drafted nova keeps the metronome: it fires empty and
+        // goes on full cooldown.
+        let mut sim = Sim::new(7);
+        sim.weapons.clear();
+        sim.apply_upgrade(Upgrade::Weapon(WeaponKind::NovaPulse));
+        sim.weapons[0].cooldown = 0.0;
+        sim.rebuild_grid();
+        sim.fire_weapons(1.0 / 60.0);
+        assert!((sim.weapons[0].cooldown - 2.22).abs() < 0.01);
     }
 
     #[test]
